@@ -173,7 +173,6 @@ class AuditIntegrationTest {
                     slot.setMachine(machine);
                     slot.setProduct(product);
                     slot.setSlotNumber(1);
-                    slot.setDoseMl(2);
                     slot.setSprayDurationMs(800);
                     slot.setLowStockThresholdMl(10);
                     slot.setAvailable(false);

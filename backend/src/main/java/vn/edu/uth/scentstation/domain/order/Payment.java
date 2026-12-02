@@ -96,6 +96,16 @@ public class Payment extends TimestampedEntity {
         return amount;
     }
 
+    /** The provider name; the column it lands in is {@code payment_method}. */
+    public void setProvider(String provider) {
+        this.paymentMethod = provider;
+    }
+
+    /** Convenience for whole-unit amounts. */
+    public void setAmount(long amount) {
+        this.amount = BigDecimal.valueOf(amount);
+    }
+
     public void setAmount(BigDecimal amount) {
         this.amount = amount;
     }

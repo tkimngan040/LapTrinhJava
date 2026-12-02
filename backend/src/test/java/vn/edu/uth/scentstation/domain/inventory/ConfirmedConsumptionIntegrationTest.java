@@ -130,7 +130,6 @@ class ConfirmedConsumptionIntegrationTest {
                     slot.setMachine(machine);
                     slot.setProduct(product);
                     slot.setSlotNumber(1);
-                    slot.setDoseMl(2);
                     slot.setLowStockThresholdMl(5);
                     slot.setSprayDurationMs(800);
                     slot.setAvailable(true);

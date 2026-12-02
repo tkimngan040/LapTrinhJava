@@ -222,7 +222,7 @@ class BackendBoundaryIT {
 
         @Transactional(readOnly = true)
         public Optional<String> findDeviceIdentity(String deviceIdentity) {
-            return machineRepository.findByDeviceIdentity(deviceIdentity)
+            return machineRepository.findByDeviceId(deviceIdentity)
                     .map(machine -> machine.getDeviceIdentity());
         }
     }

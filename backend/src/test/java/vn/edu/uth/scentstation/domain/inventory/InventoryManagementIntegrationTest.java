@@ -600,7 +600,6 @@ class InventoryManagementIntegrationTest {
         value.setMachine(machine);
         value.setProduct(product);
         value.setSlotNumber(number);
-        value.setDoseMl(1);
         value.setSprayDurationMs(800);
         value.setLowStockThresholdMl(10);
         value.setAvailable(false);

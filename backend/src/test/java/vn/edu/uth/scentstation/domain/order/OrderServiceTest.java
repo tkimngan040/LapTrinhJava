@@ -18,6 +18,7 @@ import vn.edu.uth.scentstation.domain.catalog.OperatingStatus;
 import vn.edu.uth.scentstation.domain.catalog.Product;
 import vn.edu.uth.scentstation.domain.catalog.ProductStatus;
 import vn.edu.uth.scentstation.domain.catalog.SlotStatus;
+import vn.edu.uth.scentstation.domain.maintenance.MaintenanceTicketRepository;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -45,6 +46,8 @@ class OrderServiceTest {
     private MachineRepository machineRepository;
     @Mock
     private MachineSlotRepository slotRepository;
+    @Mock
+    private MaintenanceTicketRepository maintenanceTicketRepository;
 
     private ScentStationProperties properties;
     private OrderStateMachine stateMachine;
@@ -56,7 +59,8 @@ class OrderServiceTest {
         properties.getOrder().setTtlSeconds(120);
         stateMachine = new OrderStateMachine();
         orderService = new OrderService(orderRepository, machineRepository, slotRepository,
-                stateMachine, properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                stateMachine, properties, Clock.fixed(NOW, ZoneOffset.UTC),
+                maintenanceTicketRepository);
     }
 
     @Test
@@ -67,7 +71,7 @@ class OrderServiceTest {
         product.setPricePerSpray(new BigDecimal("12000.00"));
         product.setStatus(ProductStatus.ACTIVE);
         MachineSlot slot = slot(machine, product);
-        when(machineRepository.findByDeviceIdentity("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
         when(slotRepository.findByMachineIdAndSlotNumber(7L, 2)).thenReturn(Optional.of(slot));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -87,7 +91,7 @@ class OrderServiceTest {
     @DisplayName("UT-10 — reject order creation when the machine is offline")
     void offlineMachineDoesNotLookUpSlotOrSaveOrder() {
         Machine machine = machine(ConnectionStatus.OFFLINE, OperatingStatus.ACTIVE);
-        when(machineRepository.findByDeviceIdentity("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
 
         assertMachineUnavailable();
     }
@@ -96,7 +100,7 @@ class OrderServiceTest {
     @DisplayName("UT-10 — reject order creation when the machine is under maintenance")
     void maintenanceMachineDoesNotLookUpSlotOrSaveOrder() {
         Machine machine = machine(ConnectionStatus.ONLINE, OperatingStatus.MAINTENANCE);
-        when(machineRepository.findByDeviceIdentity("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
 
         assertMachineUnavailable();
     }
@@ -107,7 +111,7 @@ class OrderServiceTest {
         Machine machine = machine(ConnectionStatus.ONLINE, OperatingStatus.ACTIVE);
         MachineSlot slot = slot(machine, activeProduct());
         slot.setStatus(SlotStatus.DISABLED);
-        when(machineRepository.findByDeviceIdentity("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
         when(slotRepository.findByMachineIdAndSlotNumber(7L, 2)).thenReturn(Optional.of(slot));
 
         assertSlotUnavailable();
@@ -118,7 +122,7 @@ class OrderServiceTest {
     void slotWithoutProductIsRejected() {
         Machine machine = machine(ConnectionStatus.ONLINE, OperatingStatus.ACTIVE);
         MachineSlot slot = slot(machine, null);
-        when(machineRepository.findByDeviceIdentity("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
         when(slotRepository.findByMachineIdAndSlotNumber(7L, 2)).thenReturn(Optional.of(slot));
 
         assertSlotUnavailable();

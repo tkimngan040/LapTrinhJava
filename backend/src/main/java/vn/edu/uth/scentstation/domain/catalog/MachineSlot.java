@@ -181,6 +181,11 @@ public class MachineSlot extends BaseEntity {
         return lowStockThreshold == null ? 0 : lowStockThreshold.intValue();
     }
 
+    /** Sets the low-stock threshold from a whole number of millilitres. */
+    public void setLowStockThresholdMl(int lowStockThresholdMl) {
+        this.lowStockThreshold = java.math.BigDecimal.valueOf(lowStockThresholdMl);
+    }
+
     /**
      * True only for {@link SlotStatus#AVAILABLE}. A LOW slot still sells, so
      * ordering code should prefer {@link #isSellable()}.

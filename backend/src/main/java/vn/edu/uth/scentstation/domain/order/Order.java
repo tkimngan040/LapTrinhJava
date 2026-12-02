@@ -123,6 +123,11 @@ public class Order extends TimestampedEntity {
         return priceSnapshot;
     }
 
+    /** Convenience for whole-unit prices. */
+    public void setPriceSnapshot(long priceSnapshot) {
+        this.priceSnapshot = BigDecimal.valueOf(priceSnapshot);
+    }
+
     public void setPriceSnapshot(BigDecimal priceSnapshot) {
         this.priceSnapshot = priceSnapshot;
     }

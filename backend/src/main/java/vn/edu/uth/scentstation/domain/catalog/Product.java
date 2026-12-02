@@ -130,8 +130,12 @@ public class Product extends BaseEntity {
         return pricePerSpray == null ? 0L : pricePerSpray.longValue();
     }
 
-    public void setDefaultPrice(Long defaultPrice) {
-        this.pricePerSpray = defaultPrice == null ? null : BigDecimal.valueOf(defaultPrice);
+    public void setDefaultPrice(long defaultPrice) {
+        this.pricePerSpray = BigDecimal.valueOf(defaultPrice);
+    }
+
+    public void setActive(boolean active) {
+        this.status = active ? ProductStatus.ACTIVE : ProductStatus.INACTIVE;
     }
 
     public boolean isActive() {
