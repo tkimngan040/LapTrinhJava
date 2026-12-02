@@ -8,10 +8,10 @@ import org.springframework.stereotype.Component;
 /**
  * Stands in for the provider's refund API in the demo: it confirms every
  * refund at once. Replace it with a real client by providing another
- * {@link RefundGateway} bean; nothing else needs to change.
+ * {@link PaymentRefundGateway} bean; nothing else needs to change.
  */
 @Component
-public class FakeRefundGateway implements RefundGateway {
+public class FakeRefundGateway implements PaymentRefundGateway {
 
     private static final Logger log = LoggerFactory.getLogger(FakeRefundGateway.class);
 

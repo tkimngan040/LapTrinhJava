@@ -120,4 +120,25 @@ public class Product extends BaseEntity {
     public boolean isSellable() {
         return status == ProductStatus.ACTIVE;
     }
+
+    // ------------------------------------------------------------------
+    // Bridges to the pre-ERD product API. The price is BigDecimal in the ERD;
+    // the catalogue service still works in whole units.
+    // ------------------------------------------------------------------
+
+    public long getDefaultPrice() {
+        return pricePerSpray == null ? 0L : pricePerSpray.longValue();
+    }
+
+    public void setDefaultPrice(long defaultPrice) {
+        this.pricePerSpray = BigDecimal.valueOf(defaultPrice);
+    }
+
+    public void setActive(boolean active) {
+        this.status = active ? ProductStatus.ACTIVE : ProductStatus.INACTIVE;
+    }
+
+    public boolean isActive() {
+        return status == ProductStatus.ACTIVE;
+    }
 }

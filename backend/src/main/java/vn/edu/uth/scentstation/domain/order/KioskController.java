@@ -70,7 +70,7 @@ public class KioskController {
      */
     @GetMapping("/machines/{deviceId}/menu")
     public MenuView menu(@PathVariable String deviceId) {
-        Machine machine = machineRepository.findByDeviceIdentity(deviceId)
+        Machine machine = machineRepository.findByDeviceId(deviceId)
                 .orElseThrow(() -> ApiException.notFound("MACHINE_NOT_FOUND",
                         "No machine with device id " + deviceId));
 

@@ -7,108 +7,154 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.edu.uth.scentstation.common.ApiException;
-import vn.edu.uth.scentstation.config.ScentStationProperties;
-import vn.edu.uth.scentstation.domain.brand.Brand;
+import vn.edu.uth.scentstation.domain.alert.AlertService;
+import vn.edu.uth.scentstation.domain.catalog.Machine;
 import vn.edu.uth.scentstation.domain.catalog.MachineSlot;
-import vn.edu.uth.scentstation.domain.catalog.MachineSlotRepository;
+import vn.edu.uth.scentstation.domain.catalog.Product;
 import vn.edu.uth.scentstation.domain.catalog.SlotStatus;
+import vn.edu.uth.scentstation.domain.dispensing.CommandPurpose;
+import vn.edu.uth.scentstation.domain.dispensing.CommandStatus;
 import vn.edu.uth.scentstation.domain.dispensing.DispenseCommand;
+import vn.edu.uth.scentstation.domain.dispensing.DispenseCommandRepository;
 import vn.edu.uth.scentstation.domain.order.Order;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** UT-08 and UT-09: unit tests for confirmed-spray inventory effects. */
+/**
+ * UT-08 and UT-09: unit tests for confirmed-spray inventory effects.
+ *
+ * <p>Quantities are whole millilitres, and the dose comes from the command rather than from the
+ * slot: the command carries the dose that was in force when the spray was authorised, so a later
+ * recalibration never rewrites what an earlier spray is recorded as having used.
+ */
 @ExtendWith(MockitoExtension.class)
 class InventoryServiceTest {
+
+    private static final long COMMAND_ID = 44L;
+    private static final long SLOT_ID = 12L;
+    private static final long PRODUCT_ID = 5L;
 
     @Mock
     private InventoryBottleRepository bottleRepository;
     @Mock
     private InventoryMovementRepository movementRepository;
     @Mock
-    private MachineSlotRepository slotRepository;
+    private DispenseCommandRepository commandRepository;
+    @Mock
+    private InventoryReferenceRepository references;
+    @Mock
+    private AlertService alerts;
+
+    private final Clock clock = Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC);
+
+    private InventoryService service() {
+        return new InventoryService(
+                bottleRepository, movementRepository, commandRepository, references, alerts, clock);
+    }
 
     @Test
     @DisplayName("UT-08 — deduct exactly one dose and persist its DISPENSE movement")
     void confirmedSprayDeductsDoseAndRecordsMovement() {
-        ScentStationProperties properties = new ScentStationProperties();
-        properties.getDispensing().setDoseMl(1);
-        InventoryService service = new InventoryService(
-                bottleRepository, movementRepository, slotRepository, properties);
-        InventoryBottle bottle = bottle("5.000");
         MachineSlot slot = slot();
-        DispenseCommand command = command(slot, 44L);
-        when(bottleRepository.findBySlotIdAndStatus(12L, BottleStatus.INSTALLED))
-                .thenReturn(Optional.of(bottle));
+        InventoryBottle bottle = bottle(5, slot);
+        DispenseCommand command = command(slot, 1);
+        stubLookups(command, bottle);
 
-        service.deductForCommand(command);
+        service().deductForCommand(command);
 
-        assertThat(bottle.getRemainingQuantity()).isEqualByComparingTo("4.000");
+        assertThat(bottle.getRemainingQuantityMl()).isEqualTo(4);
         ArgumentCaptor<InventoryMovement> movement =
                 ArgumentCaptor.forClass(InventoryMovement.class);
-        verify(movementRepository).save(movement.capture());
-        assertThat(movement.getValue().getCommandId()).isEqualTo(44L);
+        verify(movementRepository).saveAndFlush(movement.capture());
+        assertThat(movement.getValue().getCommandId()).isEqualTo(COMMAND_ID);
         assertThat(movement.getValue().getMovementType()).isEqualTo(MovementType.DISPENSE);
-        assertThat(movement.getValue().getQuantity()).isEqualByComparingTo("-1");
-        assertThat(movement.getValue().getQuantityBefore()).isEqualByComparingTo("5");
-        assertThat(movement.getValue().getQuantityAfter()).isEqualByComparingTo("4");
-        verify(bottleRepository).save(bottle);
+        assertThat(movement.getValue().getQuantityMl()).isEqualTo(-1);
+        assertThat(movement.getValue().getQuantityBeforeMl()).isEqualTo(5);
+        assertThat(movement.getValue().getQuantityAfterMl()).isEqualTo(4);
+        assertThat(command.isInventoryApplied()).isTrue();
     }
 
     @Test
     @DisplayName("UT-09 — reject an insufficient dose without changing stock or recording movement")
     void insufficientVolumeLeavesBottleAndMovementHistoryUnchanged() {
-        ScentStationProperties properties = new ScentStationProperties();
-        properties.getDispensing().setDoseMl(1);
-        InventoryService service = new InventoryService(
-                bottleRepository, movementRepository, slotRepository, properties);
-        InventoryBottle bottle = bottle("0.500");
-        DispenseCommand command = command(slot(), 44L);
-        when(bottleRepository.findBySlotIdAndStatus(12L, BottleStatus.INSTALLED))
-                .thenReturn(Optional.of(bottle));
+        MachineSlot slot = slot();
+        InventoryBottle bottle = bottle(0, slot);
+        DispenseCommand command = command(slot, 1);
+        stubLookups(command, bottle);
 
-        assertThatThrownBy(() -> service.deductForCommand(command))
-                .isInstanceOfSatisfying(ApiException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo("INSUFFICIENT_VOLUME"));
+        assertThatThrownBy(() -> service().deductForCommand(command))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        exception ->
+                                assertThat(exception.getCode()).isEqualTo("INSUFFICIENT_VOLUME"));
 
-        assertThat(bottle.getRemainingQuantity()).isEqualByComparingTo("0.500");
-        verify(movementRepository, never()).save(any(InventoryMovement.class));
-        verify(bottleRepository, never()).save(any(InventoryBottle.class));
+        assertThat(bottle.getRemainingQuantityMl()).isEqualTo(0);
+        verify(movementRepository, never()).saveAndFlush(any(InventoryMovement.class));
+        assertThat(command.isInventoryApplied()).isFalse();
     }
 
-    private static InventoryBottle bottle(String remaining) {
-        InventoryBottle bottle = new InventoryBottle();
-        bottle.setBrand(new Brand());
-        bottle.setBottleCode("bottle-1");
-        bottle.setRemainingQuantity(new BigDecimal(remaining));
-        bottle.setStatus(BottleStatus.INSTALLED);
-        return bottle;
+    /** The service reloads the command and locks the slot and the bottle before deducting. */
+    private void stubLookups(DispenseCommand command, InventoryBottle bottle) {
+        when(commandRepository.lockById(COMMAND_ID)).thenReturn(Optional.of(command));
+        when(movementRepository.existsByCommandIdAndMovementTypeIn(anyLong(), any()))
+                .thenReturn(false);
+        when(references.lockSlot(SLOT_ID, null)).thenReturn(command.getSlot());
+        when(bottleRepository.lockBySlotId(SLOT_ID)).thenReturn(Optional.of(bottle));
     }
 
     private static MachineSlot slot() {
+        Machine machine = new Machine();
+        machine.setId(7L);
         MachineSlot slot = new MachineSlot();
-        slot.setId(12L);
+        slot.setId(SLOT_ID);
         slot.setSlotNumber(2);
-        slot.setLowStockThreshold(new BigDecimal("1.000"));
+        slot.setMachine(machine);
+        slot.setLowStockThreshold(new BigDecimal("1"));
         slot.setStatus(SlotStatus.AVAILABLE);
         return slot;
     }
 
-    private static DispenseCommand command(MachineSlot slot, Long id) {
+    private static InventoryBottle bottle(int remainingMl, MachineSlot slot) {
+        InventoryBottle bottle = new InventoryBottle();
+        bottle.setBottleCode("bottle-1");
+        bottle.setProduct(product());
+        bottle.setSlot(slot);
+        bottle.setInitialQuantityMl(5);
+        bottle.setRemainingQuantityMl(remainingMl);
+        bottle.setStatus(BottleStatus.INSTALLED);
+        return bottle;
+    }
+
+    private static DispenseCommand command(MachineSlot slot, int doseMl) {
         Order order = new Order();
         order.setId(31L);
+        order.setProduct(product());
         DispenseCommand command = new DispenseCommand();
-        command.setId(id);
+        command.setId(COMMAND_ID);
+        command.setPurpose(CommandPurpose.CUSTOMER);
+        command.setStatus(CommandStatus.SUCCEEDED);
+        command.setDoseMl(doseMl);
         command.setOrder(order);
+        command.setMachine(slot.getMachine());
         command.setSlot(slot);
         return command;
+    }
+
+    private static Product product() {
+        Product product = new Product();
+        product.setId(PRODUCT_ID);
+        return product;
     }
 }

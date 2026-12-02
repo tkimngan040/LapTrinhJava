@@ -352,7 +352,7 @@ public class MachineManagementService {
             String deviceIdentity,
             Long currentMachineId) {
 
-        machineRepository.findByDeviceIdentity(deviceIdentity)
+        machineRepository.findByDeviceId(deviceIdentity)
                 .filter(machine ->
                         !Objects.equals(
                                 machine.getId(), currentMachineId))

@@ -12,7 +12,14 @@ import vn.edu.uth.scentstation.domain.order.Order;
 import vn.edu.uth.scentstation.domain.order.OrderRepository;
 import vn.edu.uth.scentstation.domain.order.OrderStateMachine;
 import vn.edu.uth.scentstation.domain.order.OrderStatus;
+import vn.edu.uth.scentstation.domain.alert.AlertService;
+import vn.edu.uth.scentstation.domain.catalog.MachineRepository;
+import vn.edu.uth.scentstation.domain.inventory.InventoryBottleRepository;
 import vn.edu.uth.scentstation.iot.DeviceGateway;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -38,6 +45,31 @@ class DispenseServiceTest {
     private InventoryService inventoryService;
     @Mock
     private DeviceGateway deviceGateway;
+    @Mock
+    private AlertService alertService;
+    @Mock
+    private MachineRepository machineRepository;
+    @Mock
+    private InventoryBottleRepository bottleRepository;
+
+    /**
+     * A real no-op manager rather than a mock: DispenseService builds a
+     * TransactionTemplate around it, and a mock would hand that template a null
+     * status the first time applyResult runs.
+     */
+    private static final PlatformTransactionManager NO_OP_TRANSACTIONS =
+            new PlatformTransactionManager() {
+                @Override
+                public TransactionStatus getTransaction(TransactionDefinition definition) {
+                    return new SimpleTransactionStatus();
+                }
+
+                @Override
+                public void commit(TransactionStatus status) {}
+
+                @Override
+                public void rollback(TransactionStatus status) {}
+            };
 
     @Test
     @DisplayName("UT-13 — refuse to issue a command for an unpaid order")
@@ -78,7 +110,8 @@ class DispenseServiceTest {
     private DispenseService service(ScentStationProperties properties) {
         return new DispenseService(commandRepository, orderRepository, new OrderStateMachine(),
                 inventoryService, deviceGateway, properties,
-                Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC),
+                NO_OP_TRANSACTIONS, alertService, machineRepository, bottleRepository);
     }
 
     private static ScentStationProperties properties() {

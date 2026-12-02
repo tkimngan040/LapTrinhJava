@@ -167,4 +167,35 @@ public class MachineSlot extends BaseEntity {
         }
         return product.getPricePerSpray();
     }
+
+    // ------------------------------------------------------------------
+    // Bridges to the pre-ERD slot API.
+    //
+    // The services written in November call these three. The ERD rebuild
+    // replaced the underlying fields, so they are expressed in terms of the
+    // current ones here rather than changing every call site at once.
+    // ------------------------------------------------------------------
+
+    /** The low-stock threshold rounded down to whole millilitres. */
+    public int getLowStockThresholdMl() {
+        return lowStockThreshold == null ? 0 : lowStockThreshold.intValue();
+    }
+
+    /** Sets the low-stock threshold from a whole number of millilitres. */
+    public void setLowStockThresholdMl(int lowStockThresholdMl) {
+        this.lowStockThreshold = java.math.BigDecimal.valueOf(lowStockThresholdMl);
+    }
+
+    /**
+     * True only for {@link SlotStatus#AVAILABLE}. A LOW slot still sells, so
+     * ordering code should prefer {@link #isSellable()}.
+     */
+    public boolean isAvailable() {
+        return status == SlotStatus.AVAILABLE;
+    }
+
+    /** Moves the slot between AVAILABLE and DISABLED; other states are not reachable here. */
+    public void setAvailable(boolean available) {
+        this.status = available ? SlotStatus.AVAILABLE : SlotStatus.DISABLED;
+    }
 }
