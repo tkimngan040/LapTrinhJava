@@ -5,6 +5,7 @@
  */
 package vn.edu.uth.scentstation.domain.catalog;
 
+import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import org.hibernate.annotations.Filter;
 import jakarta.persistence.Entity;
@@ -24,6 +25,7 @@ import vn.edu.uth.scentstation.common.BaseEntity;
  */
 @Entity
 @Table(name = "machines")
+@AttributeOverride(name = "id", column = @Column(name = "machine_id"))
 // Narrowed to the signed-in user's brand by TenantFilterAspect (BR13).
 @Filter(name = "brandFilter", condition = "brand_id = :brandId")
 public class Machine extends BaseEntity {

@@ -13,6 +13,7 @@ import java.time.Instant;
 
 @Entity
 @Table(name = "maintenance_tickets")
+@AttributeOverride(name = "id", column = @Column(name = "ticket_id"))
 public class MaintenanceTicket extends TimestampedEntity {
     public enum Status {
         OPEN,

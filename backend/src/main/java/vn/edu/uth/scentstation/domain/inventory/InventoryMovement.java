@@ -5,6 +5,7 @@
  */
 package vn.edu.uth.scentstation.domain.inventory;
 
+import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -21,6 +22,7 @@ import vn.edu.uth.scentstation.domain.catalog.MachineSlot;
 /** Every change to a bottle quantity, so the history is complete (FR6.13). */
 @Entity
 @Table(name = "inventory_movements")
+@AttributeOverride(name = "id", column = @Column(name = "movement_id"))
 public class InventoryMovement extends TimestampedEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)

@@ -11,6 +11,7 @@ import java.time.LocalDate;
 /** One receipt of a fixed number of bottles of one product (FR6.1). */
 @Entity
 @Table(name = "inventory_batches")
+@AttributeOverride(name = "id", column = @Column(name = "batch_id"))
 public class InventoryBatch extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "brand_id", nullable = false)
