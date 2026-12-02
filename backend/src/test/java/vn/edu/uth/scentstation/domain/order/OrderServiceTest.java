@@ -71,7 +71,7 @@ class OrderServiceTest {
         product.setPricePerSpray(new BigDecimal("12000.00"));
         product.setStatus(ProductStatus.ACTIVE);
         MachineSlot slot = slot(machine, product);
-        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.lockByDeviceId("device-1")).thenReturn(Optional.of(machine));
         when(slotRepository.findByMachineIdAndSlotNumber(7L, 2)).thenReturn(Optional.of(slot));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -91,7 +91,7 @@ class OrderServiceTest {
     @DisplayName("UT-10 — reject order creation when the machine is offline")
     void offlineMachineDoesNotLookUpSlotOrSaveOrder() {
         Machine machine = machine(ConnectionStatus.OFFLINE, OperatingStatus.ACTIVE);
-        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.lockByDeviceId("device-1")).thenReturn(Optional.of(machine));
 
         assertMachineUnavailable();
     }
@@ -100,7 +100,7 @@ class OrderServiceTest {
     @DisplayName("UT-10 — reject order creation when the machine is under maintenance")
     void maintenanceMachineDoesNotLookUpSlotOrSaveOrder() {
         Machine machine = machine(ConnectionStatus.ONLINE, OperatingStatus.MAINTENANCE);
-        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.lockByDeviceId("device-1")).thenReturn(Optional.of(machine));
 
         assertMachineUnavailable();
     }
@@ -111,7 +111,7 @@ class OrderServiceTest {
         Machine machine = machine(ConnectionStatus.ONLINE, OperatingStatus.ACTIVE);
         MachineSlot slot = slot(machine, activeProduct());
         slot.setStatus(SlotStatus.DISABLED);
-        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.lockByDeviceId("device-1")).thenReturn(Optional.of(machine));
         when(slotRepository.findByMachineIdAndSlotNumber(7L, 2)).thenReturn(Optional.of(slot));
 
         assertSlotUnavailable();
@@ -122,7 +122,7 @@ class OrderServiceTest {
     void slotWithoutProductIsRejected() {
         Machine machine = machine(ConnectionStatus.ONLINE, OperatingStatus.ACTIVE);
         MachineSlot slot = slot(machine, null);
-        when(machineRepository.findByDeviceId("device-1")).thenReturn(Optional.of(machine));
+        when(machineRepository.lockByDeviceId("device-1")).thenReturn(Optional.of(machine));
         when(slotRepository.findByMachineIdAndSlotNumber(7L, 2)).thenReturn(Optional.of(slot));
 
         assertSlotUnavailable();
