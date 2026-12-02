@@ -98,4 +98,73 @@ public class AuditService {
         }
         return "APPLICATION";
     }
+
+    // ------------------------------------------------------------------
+    // Entry points kept for the order-review path, which records plain maps
+    // rather than the snapshot the newer append() takes.
+    // ------------------------------------------------------------------
+
+    /** Writes an audit row inside the caller's transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void record(
+            AuthenticatedUser actor,
+            Long brandId,
+            String action,
+            String targetType,
+            Long targetId,
+            Map<String, Object> before,
+            Map<String, Object> after,
+            String sourceIp) {
+        JsonNode beforeNode = null;
+        JsonNode afterNode = null;
+        if (before != null) {
+            beforeNode = json.valueToTree(before);
+        }
+        if (after != null) {
+            afterNode = json.valueToTree(after);
+        }
+        logs.append(
+                actor == null ? null : actor.userId(),
+                actor == null ? "SYSTEM" : actor.email(),
+                brandId,
+                action,
+                targetType,
+                targetId,
+                null,
+                sourceIp,
+                "INFO",
+                beforeNode,
+                afterNode,
+                null);
+    }
+
+    /**
+     * Writes an audit row for a request that was refused.
+     *
+     * <p>Commits on its own, because the transaction that refused the request
+     * is about to roll back and would take this row with it.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordRejected(
+            AuthenticatedUser actor,
+            Long brandId,
+            String action,
+            String targetType,
+            Long targetId,
+            String reason,
+            String sourceIp) {
+        logs.append(
+                actor == null ? null : actor.userId(),
+                actor == null ? "SYSTEM" : actor.email(),
+                brandId,
+                action + "_REJECTED",
+                targetType,
+                targetId,
+                null,
+                sourceIp,
+                "WARN",
+                null,
+                null,
+                reason);
+    }
 }

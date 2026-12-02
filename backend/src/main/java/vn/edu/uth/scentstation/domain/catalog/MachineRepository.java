@@ -32,4 +32,13 @@ public interface MachineRepository extends JpaRepository<Machine, Long> {
             "select m.id from Machine m where m.connectivityStatus <> :offline order by m.id")
     List<Long> findConnectedIds(
             @org.springframework.data.repository.query.Param("offline") ConnectivityStatus offline);
+
+    /** Every machine of one brand (FR2.1). */
+    List<Machine> findByBrandId(Long brandId);
+
+    /** One machine, but only inside the caller's brand scope (BR1). */
+    Optional<Machine> findByIdAndBrand_Id(Long id, Long brandId);
+
+    /** The serial number printed on the cabinet; unique across the fleet. */
+    Optional<Machine> findBySerialNumber(String serialNumber);
 }

@@ -70,7 +70,7 @@ public class CatalogManagementService {
         MachineSlot slot = references.lockSlot(id, scope(p));
         if (r.price() != null && r.price() < 0)
             throw ApiException.badRequest("INVALID_PRICE", "Price must be zero or greater");
-        slot.setPrice(r.price());
+        slot.setPrice(r.price() == null ? null : java.math.BigDecimal.valueOf(r.price()));
         return response(slot);
     }
 
@@ -103,7 +103,7 @@ public class CatalogManagementService {
                 s.getId(),
                 s.getMachine().getId(),
                 s.getProduct() == null ? null : s.getProduct().getId(),
-                s.getPrice(),
+                s.getPrice() == null ? null : s.getPrice().longValue(),
                 s.isAvailable());
     }
 }

@@ -146,7 +146,7 @@ public class InventoryService {
                         ? "Confirmed diagnostic spray"
                         : "Confirmed customer spray for order " + command.getOrder().getId());
         movements.saveAndFlush(movement);
-        if (bottle.getRemainingQuantityMl() < slot.getDoseMl()) {
+        if (bottle.getRemainingQuantityMl() < dose) {
             bottle.setStatus(BottleStatus.EMPTY);
             slot.setAvailable(false);
         } else {

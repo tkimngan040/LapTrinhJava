@@ -14,14 +14,14 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
-import vn.edu.uth.scentstation.common.BaseEntity;
+import vn.edu.uth.scentstation.common.TimestampedEntity;
 import vn.edu.uth.scentstation.domain.catalog.Machine;
 import vn.edu.uth.scentstation.domain.catalog.MachineSlot;
 
 /** Every change to a bottle quantity, so the history is complete (FR6.13). */
 @Entity
 @Table(name = "inventory_movements")
-public class InventoryMovement extends BaseEntity {
+public class InventoryMovement extends TimestampedEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "machine_id")

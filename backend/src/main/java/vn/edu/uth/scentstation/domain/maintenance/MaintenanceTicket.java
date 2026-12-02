@@ -2,7 +2,7 @@ package vn.edu.uth.scentstation.domain.maintenance;
 
 import jakarta.persistence.*;
 
-import vn.edu.uth.scentstation.common.BaseEntity;
+import vn.edu.uth.scentstation.common.TimestampedEntity;
 import vn.edu.uth.scentstation.domain.alert.Alert;
 import vn.edu.uth.scentstation.domain.brand.Brand;
 import vn.edu.uth.scentstation.domain.catalog.Machine;
@@ -13,7 +13,7 @@ import java.time.Instant;
 
 @Entity
 @Table(name = "maintenance_tickets")
-public class MaintenanceTicket extends BaseEntity {
+public class MaintenanceTicket extends TimestampedEntity {
     public enum Status {
         OPEN,
         ASSIGNED,
