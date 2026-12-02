@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import vn.edu.uth.scentstation.common.ApiException;
+import vn.edu.uth.scentstation.config.ScentStationProperties;
 import vn.edu.uth.scentstation.domain.alert.AlertService;
 import vn.edu.uth.scentstation.domain.catalog.MachineSlot;
 import vn.edu.uth.scentstation.domain.catalog.OperatingStatus;
@@ -33,6 +34,7 @@ public class InventoryManagementService {
     private final InventoryReferenceRepository references;
     private final Clock clock;
     private final AlertService alerts;
+    private final ScentStationProperties properties;
 
     public InventoryManagementService(
             InventoryBatchRepository batches,
@@ -40,13 +42,15 @@ public class InventoryManagementService {
             InventoryMovementRepository movements,
             InventoryReferenceRepository references,
             Clock clock,
-            AlertService alerts) {
+            AlertService alerts,
+            ScentStationProperties properties) {
         this.batches = batches;
         this.bottles = bottles;
         this.movements = movements;
         this.references = references;
         this.clock = clock;
         this.alerts = alerts;
+        this.properties = properties;
     }
 
     public record BatchRequest(
@@ -488,7 +492,10 @@ public class InventoryManagementService {
             MachineSlot slot = bottle.getSlot();
             int remaining = bottle.getRemainingQuantityMl();
             status =
-                    remaining == 0 || (slot != null && remaining < slot.getDoseMl())
+                    remaining == 0
+                                    || (slot != null
+                                            && remaining
+                                                    < properties.getDispensing().getDoseMl())
                             ? BottleStatus.EMPTY
                             : slot == null
                                     ? BottleStatus.AVAILABLE

@@ -111,7 +111,7 @@ public class DispenseService {
         command.setMachine(order.getMachine());
         command.setSlot(slot);
         command.setIdempotencyKey(newIdempotencyKey());
-        command.setDoseMl(slot.getDoseMl());
+        command.setDoseMl(properties.getDispensing().getDoseMl());
         command.setSprayDurationMs(slot.getSprayDurationMs());
         command.setStatus(CommandStatus.ISSUED);
         command.setIssuedAt(now);
@@ -165,7 +165,7 @@ public class DispenseService {
                                         ApiException.conflict(
                                                 "NO_INSTALLED_BOTTLE",
                                                 "No bottle available for diagnostic"));
-        if (bottle.getRemainingQuantityMl() < slot.getDoseMl()
+        if (bottle.getRemainingQuantityMl() < properties.getDispensing().getDoseMl()
                 || bottle.getStatus() == BottleStatus.DAMAGED
                 || bottle.getStatus() == BottleStatus.EXPIRED
                 || (bottle.getBatch() != null
@@ -181,7 +181,7 @@ public class DispenseService {
         command.setMachine(slot.getMachine());
         command.setSlot(slot);
         command.setIdempotencyKey(newIdempotencyKey());
-        command.setDoseMl(slot.getDoseMl());
+        command.setDoseMl(properties.getDispensing().getDoseMl());
         command.setSprayDurationMs(slot.getSprayDurationMs());
         command.setStatus(CommandStatus.ISSUED);
         command.setIssuedAt(clock.instant());

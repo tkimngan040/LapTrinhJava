@@ -47,4 +47,7 @@ public interface DispenseCommandRepository extends JpaRepository<DispenseCommand
             @Param("statuses") Collection<CommandStatus> statuses, @Param("cutoff") Instant cutoff);
 
     boolean existsByOrderIdAndStatusIn(Long orderId, Collection<CommandStatus> statuses);
+
+    /** The most recent command raised for an order, used when reviewing it. */
+    Optional<DispenseCommand> findFirstByOrderIdOrderByIdDesc(Long orderId);
 }

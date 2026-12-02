@@ -141,4 +141,30 @@ public class Machine extends BaseEntity {
                 && operatingStatus == OperatingStatus.ACTIVE;
     }
 
+
+    // ------------------------------------------------------------------
+    // Bridges to the pre-rename machine API (deviceIdentity, ConnectionStatus).
+    // ConnectionStatus and ConnectivityStatus carry the same three constants.
+    // ------------------------------------------------------------------
+
+    public String getDeviceIdentity() {
+        return deviceId;
+    }
+
+    public void setDeviceIdentity(String deviceIdentity) {
+        this.deviceId = deviceIdentity;
+    }
+
+    public ConnectionStatus getConnectionStatus() {
+        return connectivityStatus == null
+                ? null
+                : ConnectionStatus.valueOf(connectivityStatus.name());
+    }
+
+    public void setConnectionStatus(ConnectionStatus connectionStatus) {
+        this.connectivityStatus =
+                connectionStatus == null
+                        ? null
+                        : ConnectivityStatus.valueOf(connectionStatus.name());
+    }
 }

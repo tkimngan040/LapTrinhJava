@@ -57,7 +57,7 @@ public class ReviewService {
     private final DispenseCommandRepository commandRepository;
     private final InventoryService inventoryService;
     private final OrderStateMachine stateMachine;
-    private final RefundGateway refundGateway;
+    private final PaymentRefundGateway refundGateway;
     private final AuditService auditService;
     private final Clock clock;
 
@@ -67,7 +67,7 @@ public class ReviewService {
                          DispenseCommandRepository commandRepository,
                          InventoryService inventoryService,
                          OrderStateMachine stateMachine,
-                         RefundGateway refundGateway,
+                         PaymentRefundGateway refundGateway,
                          AuditService auditService,
                          Clock clock) {
         this.orderRepository = orderRepository;

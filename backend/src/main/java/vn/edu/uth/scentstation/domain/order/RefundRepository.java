@@ -69,7 +69,7 @@ public class RefundRepository {
                         payment.getId(),
                         "REFUND-" + UUID.randomUUID(),
                         key,
-                        payment.getProvider(),
+                        payment.getPaymentMethod(),
                         payment.getAmount(),
                         payment.getCurrency(),
                         reason,
