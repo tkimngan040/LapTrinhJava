@@ -13,6 +13,7 @@ import vn.edu.uth.scentstation.domain.order.OrderRepository;
 import vn.edu.uth.scentstation.domain.order.OrderStateMachine;
 import vn.edu.uth.scentstation.domain.order.OrderStatus;
 import vn.edu.uth.scentstation.domain.alert.AlertService;
+import vn.edu.uth.scentstation.domain.catalog.Machine;
 import vn.edu.uth.scentstation.domain.catalog.MachineRepository;
 import vn.edu.uth.scentstation.domain.inventory.InventoryBottleRepository;
 import vn.edu.uth.scentstation.iot.DeviceGateway;
@@ -97,7 +98,11 @@ class DispenseServiceTest {
         command.setIdempotencyKey("key-1");
         command.setStatus(CommandStatus.SUCCEEDED);
         command.setOrder(order);
-        when(commandRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.of(command));
+        // The service locks the machine before it reloads the command, so all three
+        // lookups have to be in place for a result to reach the idempotency check.
+        when(commandRepository.machineIdByKey("key-1")).thenReturn(Optional.of(9L));
+        when(machineRepository.lockById(9L)).thenReturn(Optional.of(new Machine()));
+        when(commandRepository.lockByIdempotencyKey("key-1")).thenReturn(Optional.of(command));
 
         service.applyResult("key-1", true, null, null);
 
