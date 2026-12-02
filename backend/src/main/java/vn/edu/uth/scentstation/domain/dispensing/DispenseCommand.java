@@ -5,6 +5,7 @@
  */
 package vn.edu.uth.scentstation.domain.dispensing;
 
+import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -24,6 +25,7 @@ import java.time.Instant;
 /** One signed instruction to spray once, and what the device reported back. */
 @Entity
 @Table(name = "dispense_commands")
+@AttributeOverride(name = "id", column = @Column(name = "command_id"))
 public class DispenseCommand extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)

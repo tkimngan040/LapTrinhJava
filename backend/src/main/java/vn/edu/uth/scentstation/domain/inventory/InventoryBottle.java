@@ -5,6 +5,7 @@
  */
 package vn.edu.uth.scentstation.domain.inventory;
 
+import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -23,6 +24,7 @@ import java.time.Instant;
 /** A bottle or cartridge, and how much is left in it. */
 @Entity
 @Table(name = "inventory_bottles")
+@AttributeOverride(name = "id", column = @Column(name = "bottle_id"))
 public class InventoryBottle extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)

@@ -12,6 +12,7 @@ import java.time.Instant;
 
 @Entity
 @Table(name = "alerts")
+@AttributeOverride(name = "id", column = @Column(name = "alert_id"))
 public class Alert extends TimestampedEntity {
     public enum Status {
         OPEN,
