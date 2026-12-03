@@ -27,6 +27,13 @@ import {
 import { useRouter } from "next/navigation";
 import styles from "./products.module.css";
 import { InternalRole, ROLE_PERMISSIONS, normalizeRole } from "@/lib/rbac";
+import {
+    createProduct,
+    getProducts,
+    updateProduct,
+    updateProductStatus,
+} from "@/lib/products-api";
+import type { ProductResponse, ProductStatus } from "@/lib/products-api";
 
 interface AssignedMachineSlot {
     kioskCode: string;
@@ -42,12 +49,12 @@ interface AssignedMachineSlot {
 
 interface PerfumeProductItem {
     id: string;
+    brandId?: number;
     skuCode: string;
     slotNumber: number;
     name: string;
     brand: string;
     category: "Men" | "Women" | "Unisex" | "Niche";
-    concentration: "Eau de Parfum" | "Eau de Toilette" | "Parfum Cologne";
     family: string;
     notes: string;
     description: string;
@@ -71,25 +78,6 @@ const FLEET_KIOSK_OPTIONS = [
     { code: "KIOSK-004", location: "Aeon Mall Tân Phú, TP.HCM", status: "OFFLINE" as const },
 ];
 
-const INITIAL_34_PRODUCTS: PerfumeProductItem[] = [
-    { id: "PROD-01", skuCode: "SKU-ARM-01", slotNumber: 1, name: "Acqua Di Gio", brand: "Giorgio Armani", category: "Men", concentration: "Eau de Toilette", family: "Aquatic Aromatic", notes: "Bergamot, Sea Notes, Jasmine, Cedar", description: "Aquatic aromatic fragrance.", bottleVolumeMl: 100, pricePerSpray: 12000, retail10ml: 360000, fullBottlePrice: 3200000, status: "ACTIVE", image: "/images/acqua-di-gio.jpg", assignedMachines: [{ kioskCode: "KIOSK-SGN-01", location: "Saigon Centre Takashimaya", slotNumber: 1, physicalSlotLabel: "Slot 01", machineStatus: "ONLINE", bottleCode: "BTL-2026-0101", remainingVolumeMl: 78.0, thresholdPct: 15, lastRefilled: "2026-10-25" }] },
-    { id: "PROD-02", skuCode: "SKU-ARM-02", slotNumber: 2, name: "Acqua Di Gio Profondo", brand: "Giorgio Armani", category: "Men", concentration: "Eau de Parfum", family: "Aquatic Mineral", notes: "Marine Notes, Rosemary, Patchouli", description: "Intense marine fragrance.", bottleVolumeMl: 100, pricePerSpray: 14000, retail10ml: 420000, fullBottlePrice: 3650000, status: "ACTIVE", image: "/images/acqua-di-gio-profondo.jpg", assignedMachines: [{ kioskCode: "KIOSK-SGN-01", location: "Saigon Centre Takashimaya", slotNumber: 2, physicalSlotLabel: "Slot 02", machineStatus: "ONLINE", bottleCode: "BTL-2026-0102", remainingVolumeMl: 64.0, thresholdPct: 15, lastRefilled: "2026-10-26" }] },
-    { id: "PROD-03", skuCode: "SKU-CHA-03", slotNumber: 3, name: "Bleu de Chanel", brand: "Chanel", category: "Men", concentration: "Eau de Parfum", family: "Woody Aromatic", notes: "Lemon, Mint, Pink Pepper, Sandalwood", description: "Woody aromatic EDP.", bottleVolumeMl: 100, pricePerSpray: 15000, retail10ml: 450000, fullBottlePrice: 4250000, status: "ACTIVE", image: "/images/bleu-de-chanel.png", assignedMachines: [{ kioskCode: "KIOSK-SGN-01", location: "Saigon Centre Takashimaya", slotNumber: 3, physicalSlotLabel: "Slot 03", machineStatus: "ONLINE", bottleCode: "BTL-2026-0103", remainingVolumeMl: 12.5, thresholdPct: 15, lastRefilled: "2026-10-12" }] },
-    { id: "PROD-04", skuCode: "SKU-CHA-04", slotNumber: 4, name: "Coco Mademoiselle", brand: "Chanel", category: "Women", concentration: "Eau de Parfum", family: "Oriental Floral", notes: "Orange, Patchouli, Turkish Rose", description: "Oriental floral EDP.", bottleVolumeMl: 100, pricePerSpray: 15500, retail10ml: 465000, fullBottlePrice: 4400000, status: "ACTIVE", image: "/images/coco-mademoiselle.jpg", assignedMachines: [{ kioskCode: "KIOSK-SGN-02", location: "Vincom Đồng Khởi", slotNumber: 1, physicalSlotLabel: "Slot 01", machineStatus: "ONLINE", bottleCode: "BTL-2026-0104", remainingVolumeMl: 82.0, thresholdPct: 15, lastRefilled: "2026-10-28" }] },
-    { id: "PROD-05", skuCode: "SKU-BUR-05", slotNumber: 5, name: "Burberry Goddess", brand: "Burberry", category: "Women", concentration: "Eau de Parfum", family: "Aromatic Vanilla", notes: "Vanilla Infusion, Lavender, Cocoa", description: "Aromatic vanilla EDP.", bottleVolumeMl: 100, pricePerSpray: 13000, retail10ml: 390000, fullBottlePrice: 3500000, status: "ACTIVE", image: "/images/burberry-goddess.jpg", assignedMachines: [{ kioskCode: "KIOSK-SGN-02", location: "Vincom Đồng Khởi", slotNumber: 2, physicalSlotLabel: "Slot 02", machineStatus: "ONLINE", bottleCode: "BTL-2026-0105", remainingVolumeMl: 71.0, thresholdPct: 15, lastRefilled: "2026-10-29" }] },
-    { id: "PROD-09", skuCode: "SKU-CRD-09", slotNumber: 9, name: "Creed Aventus", brand: "Creed", category: "Niche", concentration: "Eau de Parfum", family: "Chypre Fruity", notes: "Pineapple, Birch, Musk, Oakmoss", description: "Chypre fruity niche EDP.", bottleVolumeMl: 100, pricePerSpray: 20000, retail10ml: 600000, fullBottlePrice: 7800000, status: "ACTIVE", image: "/images/creed-aventus.jpg", assignedMachines: [{ kioskCode: "demo-device", location: "Diamond Plaza Atrium", slotNumber: 1, physicalSlotLabel: "Slot 01", machineStatus: "ONLINE", bottleCode: "BTL-2026-0109", remainingVolumeMl: 11.5, thresholdPct: 15, lastRefilled: "2026-10-15" }] },
-    { id: "PROD-10", skuCode: "SKU-DIO-10", slotNumber: 10, name: "Dior Sauvage", brand: "Dior", category: "Men", concentration: "Eau de Parfum", family: "Aromatic Fougere", notes: "Calabrian Bergamot, Sichuan Pepper, Ambroxan", description: "Aromatic fougere EDP.", bottleVolumeMl: 100, pricePerSpray: 14500, retail10ml: 435000, fullBottlePrice: 3950000, status: "ACTIVE", image: "/images/dior-sauvage.jpg", assignedMachines: [{ kioskCode: "KIOSK-HN-01", location: "Lotte West Lake", slotNumber: 3, physicalSlotLabel: "Slot 03", machineStatus: "ONLINE", bottleCode: "BTL-2026-0110", remainingVolumeMl: 84.0, thresholdPct: 15, lastRefilled: "2026-11-03" }] },
-    { id: "PROD-14", skuCode: "SKU-LLB-14", slotNumber: 14, name: "Le Labo Another 13", brand: "Le Labo", category: "Niche", concentration: "Eau de Parfum", family: "Woody Oriental", notes: "Ambroxan, Pear, Jasmine Petals", description: "Woody oriental niche EDP.", bottleVolumeMl: 100, pricePerSpray: 18000, retail10ml: 540000, fullBottlePrice: 6500000, status: "ACTIVE", image: "/images/le-labo-another-13.jpg", assignedMachines: [{ kioskCode: "demo-device", location: "Diamond Plaza Atrium", slotNumber: 2, physicalSlotLabel: "Slot 02", machineStatus: "ONLINE", bottleCode: "BTL-2026-0114", remainingVolumeMl: 13.5, thresholdPct: 15, lastRefilled: "2026-10-14" }] },
-    { id: "PROD-19", skuCode: "SKU-MFK-19", slotNumber: 19, name: "MFK Baccarat Rouge 540", brand: "Maison Francis Kurkdjian", category: "Niche", concentration: "Eau de Parfum", family: "Oriental Floral", notes: "Saffron, Jasmine, Amberwood, Fir Resin", description: "Oriental floral niche EDP.", bottleVolumeMl: 70, pricePerSpray: 21000, retail10ml: 630000, fullBottlePrice: 7900000, status: "ACTIVE", image: "/images/mfk-baccarat-rouge-540.jpg", assignedMachines: [{ kioskCode: "demo-device", location: "Diamond Plaza Atrium", slotNumber: 4, physicalSlotLabel: "Slot 04", machineStatus: "ONLINE", bottleCode: "BTL-2026-0119", remainingVolumeMl: 9.0, thresholdPct: 15, lastRefilled: "2026-10-10" }] },
-    { id: "PROD-28", skuCode: "SKU-TF-28", slotNumber: 28, name: "Tom Ford Black Orchid", brand: "Tom Ford", category: "Unisex", concentration: "Eau de Parfum", family: "Oriental Chypre", notes: "Black Truffle, Black Orchid, Patchouli", description: "Oriental chypre EDP.", bottleVolumeMl: 100, pricePerSpray: 16000, retail10ml: 480000, fullBottlePrice: 4350000, status: "ACTIVE", image: "/images/tom-ford-black-orchid.jpg", assignedMachines: [{ kioskCode: "KIOSK-HN-02", location: "Tràng Tiền Plaza", slotNumber: 4, physicalSlotLabel: "Slot 04", machineStatus: "MAINTENANCE", bottleCode: "BTL-2026-0128", remainingVolumeMl: 48.0, thresholdPct: 15, lastRefilled: "2026-10-19" }] },
-    { id: "PROD-33", skuCode: "SKU-YSL-33", slotNumber: 33, name: "YSL Libre Eau de Parfum", brand: "Yves Saint Laurent", category: "Women", concentration: "Eau de Parfum", family: "Oriental Fougere", notes: "French Lavender, Orange Blossom, Vanilla", description: "Oriental fougere EDP.", bottleVolumeMl: 90, pricePerSpray: 14000, retail10ml: 420000, fullBottlePrice: 3750000, status: "ACTIVE", image: "/images/ysl-libre.jpg", assignedMachines: [{ kioskCode: "KIOSK-SGN-01", location: "Saigon Centre Takashimaya", slotNumber: 4, physicalSlotLabel: "Slot 04", machineStatus: "ONLINE", bottleCode: "BTL-2026-0133", remainingVolumeMl: 14.0, thresholdPct: 15, lastRefilled: "2026-10-16" }] },
-    { id: "PROD-34", skuCode: "SKU-YSL-34", slotNumber: 34, name: "YSL Y Eau de Parfum", brand: "Yves Saint Laurent", category: "Men", concentration: "Eau de Parfum", family: "Aromatic Fougere", notes: "Apple, Ginger, Sage, Tonka Bean", description: "Aromatic fougere EDP.", bottleVolumeMl: 100, pricePerSpray: 14000, retail10ml: 420000, fullBottlePrice: 3700000, status: "INACTIVE", image: "/images/ysl-y-edp.jpg", assignedMachines: [{ kioskCode: "KIOSK-HN-01", location: "Lotte West Lake", slotNumber: 4, physicalSlotLabel: "Slot 04", machineStatus: "ONLINE", bottleCode: "BTL-2026-0134", remainingVolumeMl: 63.0, thresholdPct: 15, lastRefilled: "2026-10-20" }] },
-];
-
-const PRODUCTS_STORAGE_KEY = "scentstation_commercial_products_v2";
-const MACHINES_STORAGE_KEY = "scentstation_commercial_machines_v2";
-const KIOSK_PER_UNIT_STOCK_KEY = "scentstation_per_kiosk_stock_matrix_v2";
-const AUDIT_LOGS_STORAGE_KEY = "scentstation_audit_logs_v2";
 const LANGUAGE_STORAGE_KEY = "scentstation_preferred_lang_v1";
 
 type SummaryFilterMode = "ALL" | "ACTIVE" | "AVAILABLE_MACHINES";
@@ -103,18 +91,17 @@ export default function ProductsPage(): React.ReactElement {
     const imageFileInputRef = useRef<HTMLInputElement | null>(null);
     const brandMenuRef = useRef<HTMLDivElement | null>(null);
     const assignKioskMenuRef = useRef<HTMLDivElement | null>(null);
-    const presetImageMenuRef = useRef<HTMLDivElement | null>(null);
 
     const [lang, setLang] = useState<"en" | "vi">("vi");
     const [currentRole, setCurrentRole] = useState<InternalRole>("PSA");
-    const [activeUserName, setActiveUserName] = useState<string>("Platform Super Administrator");
     const [lockedBrandScope, setLockedBrandScope] = useState<string | null>(null);
 
-    const [products, setProducts] = useState<PerfumeProductItem[]>(INITIAL_34_PRODUCTS);
+    const [products, setProducts] = useState<PerfumeProductItem[]>([]);
+    const [isLoadingProducts, setIsLoadingProducts] = useState(true);
+    const [productsApiError, setProductsApiError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState<string>("");
     const [selectedBrand, setSelectedBrand] = useState<string>("ALL");
     const [isBrandDropdownOpen, setIsBrandDropdownOpen] = useState<boolean>(false);
-    const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
     const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
     const [summaryFilter, setSummaryFilter] = useState<SummaryFilterMode>("ALL");
     const [viewMode, setViewMode] = useState<"table" | "grid">("table");
@@ -127,15 +114,12 @@ export default function ProductsPage(): React.ReactElement {
 
     const [previewProduct, setPreviewProduct] = useState<PerfumeProductItem | null>(null);
     const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-    const [isPresetImageOpen, setIsPresetImageOpen] = useState<boolean>(false);
     const [editingProduct, setEditingProduct] = useState<PerfumeProductItem | null>(null);
     const [formError, setFormError] = useState<string>("");
     const [toastMessage, setToastMessage] = useState<string | null>(null);
 
     const [name, setName] = useState<string>("");
     const [brand, setBrand] = useState<string>("Chanel");
-    const [category, setCategory] = useState<PerfumeProductItem["category"]>("Men");
-    const [concentration, setConcentration] = useState<PerfumeProductItem["concentration"]>("Eau de Parfum");
     const [bottleVolumeMl, setBottleVolumeMl] = useState<number>(100);
     const [family, setFamily] = useState<string>("");
     const [notes, setNotes] = useState<string>("");
@@ -152,7 +136,6 @@ export default function ProductsPage(): React.ReactElement {
         const handleClickOutside = (e: MouseEvent) => {
             if (brandMenuRef.current && !brandMenuRef.current.contains(e.target as Node)) setIsBrandDropdownOpen(false);
             if (assignKioskMenuRef.current && !assignKioskMenuRef.current.contains(e.target as Node)) setIsAssignKioskOpen(false);
-            if (presetImageMenuRef.current && !presetImageMenuRef.current.contains(e.target as Node)) setIsPresetImageOpen(false);
         };
         document.addEventListener("mousedown", handleClickOutside);
         return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -182,7 +165,8 @@ export default function ProductsPage(): React.ReactElement {
         if (cat === "Men") return "Nam";
         if (cat === "Women") return "Nữ";
         if (cat === "Unisex") return "Nam & Nữ";
-        return "Cao cấp";
+        if (cat === "Niche") return "Cao cấp";
+        return "—";
     };
 
     const formatStatus = (st: PerfumeProductItem["status"]) => {
@@ -190,33 +174,27 @@ export default function ProductsPage(): React.ReactElement {
         return st === "ACTIVE" ? "Đang bán" : st === "DRAFT" ? "Nháp" : "Tạm ẩn";
     };
 
-    const appendCatalogAuditLog = useCallback(
-        (action: string, entityId: string, details: Record<string, unknown>) => {
-            try {
-                const rawLogs = localStorage.getItem(AUDIT_LOGS_STORAGE_KEY);
-                const logs = rawLogs ? JSON.parse(rawLogs) : [];
-                logs.unshift({
-                    id: `AUD-${Date.now().toString().slice(-4)}`,
-                    timestamp: new Date().toISOString(),
-                    actor: activeUserName,
-                    role: currentRole,
-                    tenant: lockedBrandScope,
-                    action,
-                    entityType: "PRODUCTS",
-                    entityId,
-                    severity: "INFO",
-                    newValues: details,
-                    sourceIp: "127.0.0.1",
-                });
-                localStorage.setItem(AUDIT_LOGS_STORAGE_KEY, JSON.stringify(logs.slice(0, 250)));
-            } catch {
-                // Safe fallback
-            }
-        },
-        [activeUserName, currentRole, lockedBrandScope]
-    );
+    const mapProductResponse = useCallback((product: ProductResponse): PerfumeProductItem => ({
+        id: String(product.id),
+        brandId: product.brandId,
+        skuCode: "",
+        slotNumber: 0,
+        name: product.name,
+        brand: product.brandName,
+        category: "" as PerfumeProductItem["category"],
+        family: "",
+        notes: product.fragranceNotes ?? "",
+        description: product.description ?? "",
+        bottleVolumeMl: 0,
+        pricePerSpray: product.pricePerSpray,
+        retail10ml: 0,
+        fullBottlePrice: 0,
+        status: product.status,
+        image: product.imageUrl ?? "",
+        assignedMachines: [],
+    }), []);
 
-    const loadAndReconcileProducts = useCallback(() => {
+    const loadAndReconcileProducts = useCallback(async () => {
         try {
             const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);
             if (savedLang && (savedLang.toLowerCase() === "vi" || savedLang.toLowerCase() === "en")) {
@@ -228,7 +206,6 @@ export default function ProductsPage(): React.ReactElement {
                 const parsedUser = JSON.parse(rawUser);
                 const resolvedRole = normalizeRole(parsedUser.roleCode || parsedUser.role || parsedUser.roles?.[0]);
                 setCurrentRole(resolvedRole);
-                setActiveUserName(parsedUser.fullName || parsedUser.name || ROLE_PERMISSIONS[resolvedRole].label);
                 const scope = parsedUser.brandScope || parsedUser.brand || null;
                 if (resolvedRole === "BA" && scope) {
                     setLockedBrandScope(scope);
@@ -238,31 +215,15 @@ export default function ProductsPage(): React.ReactElement {
                 }
             }
 
-            const rawMatrix = localStorage.getItem(KIOSK_PER_UNIT_STOCK_KEY);
-            const perKioskMatrix: Record<string, Record<string, number>> = rawMatrix ? JSON.parse(rawMatrix) : {};
-
-            let workingList: PerfumeProductItem[] = [...INITIAL_34_PRODUCTS];
-            const savedRaw = localStorage.getItem(PRODUCTS_STORAGE_KEY);
-            if (savedRaw) {
-                const parsed = JSON.parse(savedRaw);
-                if (Array.isArray(parsed) && parsed.length > 0) workingList = parsed;
-            }
-
-            workingList = workingList.map((prod) => ({
-                ...prod,
-                assignedMachines: Array.isArray(prod.assignedMachines)
-                    ? prod.assignedMachines.map((m) => {
-                        const matrixMl = perKioskMatrix[m.kioskCode.toLowerCase()]?.[prod.name.trim().toLowerCase()];
-                        return typeof matrixMl === "number" ? { ...m, remainingVolumeMl: Number(matrixMl) } : m;
-                    })
-                    : [],
-            }));
-
-            setProducts(workingList);
-        } catch {
-            // Safe fallback
+            setIsLoadingProducts(true);
+            setProductsApiError(null);
+            setProducts((await getProducts()).map(mapProductResponse));
+        } catch (error) {
+            setProductsApiError(error instanceof Error ? error.message : "Unable to load products.");
+        } finally {
+            setIsLoadingProducts(false);
         }
-    }, []);
+    }, [mapProductResponse]);
 
     useEffect(() => {
         loadAndReconcileProducts();
@@ -276,43 +237,6 @@ export default function ProductsPage(): React.ReactElement {
             window.removeEventListener("scentstation-sync", handleSync);
         };
     }, [loadAndReconcileProducts]);
-
-    const persistProducts = useCallback((updatedList: PerfumeProductItem[]) => {
-        setProducts(updatedList);
-        try {
-            localStorage.setItem(PRODUCTS_STORAGE_KEY, JSON.stringify(updatedList));
-            const rawMachines = localStorage.getItem(MACHINES_STORAGE_KEY);
-            if (rawMachines) {
-                const parsedMachines = JSON.parse(rawMachines);
-                if (Array.isArray(parsedMachines)) {
-                    const statusMap = new Map<string, PerfumeProductItem["status"]>();
-                    const priceMap = new Map<string, number>();
-                    updatedList.forEach((p) => {
-                        const k = p.name.trim().toLowerCase();
-                        statusMap.set(k, p.status);
-                        priceMap.set(k, p.pricePerSpray);
-                    });
-                    const syncedMachines = parsedMachines.map((fm: any) => ({
-                        ...fm,
-                        slots: Array.isArray(fm.slots)
-                            ? fm.slots.map((sl: any) => {
-                                const k = String(sl.fragranceName || "").trim().toLowerCase();
-                                return {
-                                    ...sl,
-                                    productStatus: statusMap.get(k) || sl.productStatus || "ACTIVE",
-                                    pricePerSpray: priceMap.get(k) ?? sl.pricePerSpray,
-                                };
-                            })
-                            : fm.slots,
-                    }));
-                    localStorage.setItem(MACHINES_STORAGE_KEY, JSON.stringify(syncedMachines));
-                }
-            }
-            window.dispatchEvent(new Event("scentstation-sync"));
-        } catch {
-            // Safe fallback
-        }
-    }, []);
 
     const uniqueBrands = useMemo(() => Array.from(new Set(products.map((p) => p.brand))).sort(), [products]);
     const scopedProducts = useMemo(() => {
@@ -337,27 +261,28 @@ export default function ProductsPage(): React.ReactElement {
                 p.brand.toLowerCase().includes(q) ||
                 p.notes.toLowerCase().includes(q);
             const matchesBrand = effectiveBrand === "ALL" || p.brand === effectiveBrand;
-            const matchesCategory = selectedCategory === "ALL" || p.category === selectedCategory;
             const matchesStatus = selectedStatus === "ALL" || p.status === selectedStatus;
             const matchesSummary =
                 summaryFilter === "ALL" ||
                 (summaryFilter === "ACTIVE" && p.status === "ACTIVE") ||
                 (summaryFilter === "AVAILABLE_MACHINES" && p.status === "ACTIVE" && p.assignedMachines.length > 0);
-            return matchesSearch && matchesBrand && matchesCategory && matchesStatus && matchesSummary;
+            return matchesSearch && matchesBrand && matchesStatus && matchesSummary;
         });
-    }, [scopedProducts, searchQuery, lockedBrandScope, selectedBrand, selectedCategory, selectedStatus, summaryFilter]);
+    }, [scopedProducts, searchQuery, lockedBrandScope, selectedBrand, selectedStatus, summaryFilter]);
 
-    const toggleStatus = (id: string, e?: React.MouseEvent) => {
+    const toggleStatus = async (id: string, e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
         if (!canManageCatalog) return;
-        const updatedList: PerfumeProductItem[] = products.map((p) => {
-            if (p.id !== id) return p;
-            const nextStatus: PerfumeProductItem["status"] = p.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-            return { ...p, status: nextStatus };
-        });
-        persistProducts(updatedList);
-        appendCatalogAuditLog("PRODUCT_STATUS_TOGGLED", id, {});
-        showToast(lang === "en" ? "Product status updated." : "Đã cập nhật trạng thái sản phẩm.");
+        const product = products.find((item) => item.id === id);
+        if (!product) return;
+        const nextStatus: ProductStatus = product.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+        try {
+            const updated = mapProductResponse(await updateProductStatus(Number(id), nextStatus));
+            setProducts((items) => items.map((item) => item.id === id ? updated : item));
+            showToast(lang === "en" ? "Product status updated." : "Đã cập nhật trạng thái sản phẩm.");
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "Unable to update product status.");
+        }
     };
 
     const handleUploadBottleImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -372,45 +297,17 @@ export default function ProductsPage(): React.ReactElement {
 
     const handleAssignProductToKiosk = () => {
         if (!selectedProduct || !canManageCatalog) return;
-        const kioskMeta = FLEET_KIOSK_OPTIONS.find((k) => k.code === assignKioskCode) || FLEET_KIOSK_OPTIONS[0];
-        const slotLabel = `Slot 0${assignSlotNum}`;
-        const newSlot: AssignedMachineSlot = {
-            kioskCode: kioskMeta.code,
-            location: kioskMeta.location,
-            slotNumber: assignSlotNum,
-            physicalSlotLabel: slotLabel,
-            machineStatus: kioskMeta.status,
-            bottleCode: `BTL-2026-${Math.floor(1000 + Math.random() * 8999)}`,
-            remainingVolumeMl: selectedProduct.bottleVolumeMl,
-            thresholdPct: 15,
-            lastRefilled: new Date().toISOString().split("T")[0],
-        };
-        const updatedList: PerfumeProductItem[] = products.map((p) => {
-            if (p.id === selectedProduct.id) {
-                const filteredOwn = p.assignedMachines.filter((m) => m.kioskCode.toLowerCase() !== kioskMeta.code.toLowerCase());
-                return { ...p, assignedMachines: [...filteredOwn, newSlot] };
-            }
-            return p;
-        });
-        persistProducts(updatedList);
-        appendCatalogAuditLog("PRODUCT_ASSIGNED_SLOT", selectedProduct.id, { kioskCode: kioskMeta.code, slotLabel });
-        showToast(
-            lang === "en"
-                ? `Assigned to ${kioskMeta.code} (${slotLabel}). Waiting for machine confirmation.`
-                : `Đã gán vào ${kioskMeta.code} (${slotLabel}). Đang chờ máy xác nhận đồng bộ.`
-        );
+        showToast(lang === "en"
+            ? "Slot assignment is not available from the current product API."
+            : "API sản phẩm hiện chưa hỗ trợ gán sản phẩm vào khe máy.");
     };
 
     const handleUnassignMachineSlot = (kioskCode: string, e: React.MouseEvent) => {
         e.stopPropagation();
         if (!selectedProduct || !canManageCatalog) return;
-        const updatedList: PerfumeProductItem[] = products.map((p) =>
-            p.id === selectedProduct.id
-                ? { ...p, assignedMachines: p.assignedMachines.filter((m) => m.kioskCode.toLowerCase() !== kioskCode.toLowerCase()) }
-                : p
-        );
-        persistProducts(updatedList);
-        showToast(lang === "en" ? `Removed from ${kioskCode}.` : `Đã gỡ khỏi ${kioskCode}.`);
+        showToast(lang === "en"
+            ? `Removing ${kioskCode} assignment is not available from this API.`
+            : `API hiện chưa hỗ trợ gỡ gán sản phẩm khỏi ${kioskCode}.`);
     };
 
     const openAddModal = () => {
@@ -419,8 +316,6 @@ export default function ProductsPage(): React.ReactElement {
         setFormError("");
         setName("");
         setBrand(lockedBrandScope || "Chanel");
-        setCategory("Unisex");
-        setConcentration("Eau de Parfum");
         setBottleVolumeMl(100);
         setFamily("Woody Aromatic");
         setNotes("");
@@ -438,8 +333,6 @@ export default function ProductsPage(): React.ReactElement {
         setFormError("");
         setName(product.name);
         setBrand(product.brand);
-        setCategory(product.category);
-        setConcentration(product.concentration);
         setBottleVolumeMl(product.bottleVolumeMl);
         setFamily(product.family);
         setNotes(product.notes);
@@ -450,49 +343,46 @@ export default function ProductsPage(): React.ReactElement {
         setIsModalOpen(true);
     };
 
-    const handleSubmitProduct = (e: React.FormEvent) => {
+    const handleSubmitProduct = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError("");
         if (!name.trim() || !brand.trim() || pricePerSpray <= 0) {
             setFormError(lang === "en" ? "Name, brand, and valid price are required." : "Vui lòng nhập tên, thương hiệu và giá hợp lệ.");
             return;
         }
-
-        if (editingProduct) {
-            const updatedList: PerfumeProductItem[] = products.map((p) =>
-                p.id === editingProduct.id
-                    ? { ...p, name: name.trim(), brand: brand.trim(), category, concentration, bottleVolumeMl, family, notes, description, pricePerSpray, retail10ml: pricePerSpray * 30, status, image }
-                    : p
-            );
-            persistProducts(updatedList);
-            appendCatalogAuditLog("PRODUCT_UPDATED", editingProduct.id, { name: name.trim(), pricePerSpray });
-            showToast(lang === "en" ? "Product updated." : "Đã cập nhật sản phẩm.");
-        } else {
-            const nextSlot = products.reduce((max, p) => Math.max(max, p.slotNumber), 34) + 1;
-            const newProd: PerfumeProductItem = {
-                id: `PROD-${Date.now()}`,
-                skuCode: `SKU-NEW-${nextSlot}`,
-                slotNumber: nextSlot,
-                name: name.trim(),
-                brand: brand.trim(),
-                category,
-                concentration,
-                bottleVolumeMl,
-                family: family || "Perfume",
-                notes: notes || "Bergamot, Musk",
-                description,
-                pricePerSpray,
-                retail10ml: pricePerSpray * 30,
-                fullBottlePrice: pricePerSpray * 240,
-                status,
-                image,
-                assignedMachines: [],
-            };
-            persistProducts([newProd, ...products]);
-            appendCatalogAuditLog("PRODUCT_CREATED", newProd.id, { name: newProd.name });
-            showToast(lang === "en" ? "Product created." : "Đã thêm sản phẩm mới.");
+        if (image.length > 400) {
+            setFormError(lang === "en" ? "The API accepts an image URL up to 400 characters, not an uploaded image file." : "API chỉ nhận URL ảnh tối đa 400 ký tự, không nhận tệp ảnh tải lên.");
+            return;
         }
-        setIsModalOpen(false);
+
+        const selectedBrandProduct = products.find((product) => product.brand === brand.trim());
+        const brandId = editingProduct?.brandId ?? selectedBrandProduct?.brandId ?? null;
+        if (brandId === null) {
+            setFormError(lang === "en" ? "Select a brand already returned by the API." : "Thương hiệu chưa có ID từ API; chưa thể lưu sản phẩm.");
+            return;
+        }
+        try {
+            const request = {
+                brandId,
+                name: name.trim(),
+                description,
+                fragranceNotes: [family, notes].filter(Boolean).join(" — "),
+                imageUrl: image,
+                pricePerSpray,
+                status,
+            };
+            const saved = editingProduct
+                ? await updateProduct(Number(editingProduct.id), request)
+                : await createProduct(request);
+            const mapped = mapProductResponse(saved);
+            setProducts((items) => editingProduct
+                ? items.map((item) => item.id === mapped.id ? mapped : item)
+                : [mapped, ...items]);
+            showToast(lang === "en" ? "Product saved." : "Đã lưu sản phẩm.");
+            setIsModalOpen(false);
+        } catch (error) {
+            setFormError(error instanceof Error ? error.message : "Unable to save product.");
+        }
     };
 
     const renderStatusBadge = (st: PerfumeProductItem["status"]) => {
@@ -595,14 +485,6 @@ export default function ProductsPage(): React.ReactElement {
                     )}
 
                     <div className={styles.pillGroup}>
-                        {(["ALL", "Niche", "Men", "Women", "Unisex"] as const).map((cat) => (
-                            <button key={cat} type="button" onClick={() => setSelectedCategory(cat)} className={`${styles.filterPillBtn} ${selectedCategory === cat ? styles.filterPillBtnActive : ""}`}>
-                                {formatCategory(cat)}
-                            </button>
-                        ))}
-                    </div>
-
-                    <div className={styles.pillGroup}>
                         {(["ALL", "ACTIVE", "INACTIVE"] as const).map((st) => (
                             <button key={st} type="button" onClick={() => setSelectedStatus(st)} className={`${styles.filterPillBtn} ${selectedStatus === st ? styles.filterPillBtnActive : ""}`}>
                                 {st === "ALL" ? (lang === "en" ? "All" : "Tất cả") : formatStatus(st)}
@@ -610,8 +492,8 @@ export default function ProductsPage(): React.ReactElement {
                         ))}
                     </div>
 
-                    {(searchQuery || (!lockedBrandScope && selectedBrand !== "ALL") || selectedCategory !== "ALL" || selectedStatus !== "ALL") && (
-                        <button type="button" onClick={() => { setSearchQuery(""); if (!lockedBrandScope) setSelectedBrand("ALL"); setSelectedCategory("ALL"); setSelectedStatus("ALL"); setSummaryFilter("ALL"); }} className={styles.resetButton}>
+                    {(searchQuery || (!lockedBrandScope && selectedBrand !== "ALL") || selectedStatus !== "ALL") && (
+                        <button type="button" onClick={() => { setSearchQuery(""); if (!lockedBrandScope) setSelectedBrand("ALL"); setSelectedStatus("ALL"); setSummaryFilter("ALL"); }} className={styles.resetButton}>
                             <RefreshCw size={13} />
                             <span>{lang === "en" ? "Clear" : "Xóa lọc"}</span>
                         </button>
@@ -623,8 +505,22 @@ export default function ProductsPage(): React.ReactElement {
                     </div>
                 </div>
 
+                {productsApiError && (
+                    <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem" }}>
+                        {lang === "en" ? "Unable to load products from the API:" : "Không tải được sản phẩm từ API:"} {productsApiError}
+                        <button type="button" onClick={loadAndReconcileProducts} className={styles.resetButton} style={{ marginLeft: "0.75rem" }}>
+                            <RefreshCw size={13} /> {lang === "en" ? "Retry" : "Thử lại"}
+                        </button>
+                    </div>
+                )}
+                {isLoadingProducts && (
+                    <p role="status" style={{ color: "#CBD5E1", padding: "0.75rem" }}>
+                        {lang === "en" ? "Loading products…" : "Đang tải sản phẩm…"}
+                    </p>
+                )}
+
                 {/* DANH SÁCH SẢN PHẨM */}
-                {filteredProducts.length > 0 ? (
+                {!isLoadingProducts && !productsApiError && filteredProducts.length > 0 ? (
                     viewMode === "grid" ? (
                         <div className={styles.cardsGridContainer}>
                             {filteredProducts.map((product) => {
@@ -635,12 +531,12 @@ export default function ProductsPage(): React.ReactElement {
                                         <div>
                                             <div className={styles.productImageCell} style={{ marginBottom: "0.75rem" }}>
                                                 <div className={styles.imagePlaceholder}>
-                                                    <img src={product.image} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                                                    {product.image && <img src={product.image} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
                                                 </div>
                                                 <div style={{ minWidth: 0, flex: 1 }}>
                                                     <div style={{ fontSize: "0.74rem", color: "#D4AF37", fontWeight: 700 }}>{product.brand}</div>
                                                     <div style={{ fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{product.name}</div>
-                                                    <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{product.skuCode} • {product.bottleVolumeMl}ml</div>
+                                                    <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>ID {product.id} • {lang === "en" ? "Bottle size unavailable" : "Chưa có dung tích chai"}</div>
                                                 </div>
                                             </div>
                                             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", color: "#CBD5E1" }}>
@@ -682,12 +578,12 @@ export default function ProductsPage(): React.ReactElement {
                                                 <td className={styles.tableCell}>
                                                     <div className={styles.productImageCell}>
                                                         <div className={styles.imagePlaceholder}>
-                                                            <img src={product.image} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                                                            {product.image && <img src={product.image} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
                                                         </div>
                                                         <div>
                                                             <div style={{ fontWeight: 700 }}>{product.name}</div>
                                                             <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>
-                                                                {product.skuCode} • {lang === "en" ? "Bottle" : "Chai"} {product.bottleVolumeMl}ml
+                                                                ID {product.id} • {lang === "en" ? "Bottle size unavailable" : "Chưa có dung tích chai"}
                                                             </div>
                                                         </div>
                                                     </div>
@@ -732,14 +628,14 @@ export default function ProductsPage(): React.ReactElement {
                             </div>
                         </div>
                     )
-                ) : (
+                ) : !isLoadingProducts && !productsApiError ? (
                     <div className={styles.emptyCatalogCard}>
                         <p style={{ fontWeight: 700, color: "#F5E6AD", marginBottom: "0.75rem" }}>{lang === "en" ? "No products found" : "Không có sản phẩm phù hợp"}</p>
-                        <button type="button" onClick={() => { setSearchQuery(""); if (!lockedBrandScope) setSelectedBrand("ALL"); setSelectedCategory("ALL"); setSelectedStatus("ALL"); }} className={styles.resetButton}>
+                        <button type="button" onClick={() => { setSearchQuery(""); if (!lockedBrandScope) setSelectedBrand("ALL"); setSelectedStatus("ALL"); }} className={styles.resetButton}>
                             {lang === "en" ? "Clear Filters" : "Xóa bộ lọc"}
                         </button>
                     </div>
-                )}
+                ) : null}
             </div>
 
             {/* MODAL CHI TIẾT SẢN PHẨM */}
@@ -750,7 +646,7 @@ export default function ProductsPage(): React.ReactElement {
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem" }}>
                                 <div className={styles.productImageCell}>
                                     <div className={styles.imagePlaceholderLarge}>
-                                        <img src={selectedProduct.image} alt={selectedProduct.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                                        {selectedProduct.image && <img src={selectedProduct.image} alt={selectedProduct.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
                                     </div>
                                     <div>
                                         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -798,7 +694,7 @@ export default function ProductsPage(): React.ReactElement {
                                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.85rem" }}>
                                         <div className={styles.glassCard}>
                                             <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Commercial Bottle" : "Dung tích chai"}</div>
-                                            <strong>{selectedProduct.bottleVolumeMl} ml</strong>
+                                            <strong>{lang === "en" ? "Not provided by API" : "API chưa cung cấp"}</strong>
                                         </div>
                                         <div className={styles.glassCard}>
                                             <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Price / Spray (0.12ml)" : "Giá / lần xịt (0.12ml)"}</div>
@@ -806,7 +702,7 @@ export default function ProductsPage(): React.ReactElement {
                                         </div>
                                         <div className={styles.glassCard}>
                                             <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "10ml Reference" : "Giá tham khảo 10ml"}</div>
-                                            <strong>{selectedProduct.retail10ml.toLocaleString("vi-VN")} VND</strong>
+                                            <strong>{lang === "en" ? "Not provided by API" : "API chưa cung cấp"}</strong>
                                         </div>
                                     </div>
                                 </div>

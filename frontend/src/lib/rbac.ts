@@ -78,6 +78,7 @@ export const ROLE_PERMISSIONS: Record<InternalRole, RolePermissionConfig> = {
             "/brands",
             "/products",
             "/transactions",
+            "/maintenance",
             "/users",
             "/reports",
             "/profile",

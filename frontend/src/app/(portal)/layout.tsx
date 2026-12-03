@@ -1,5 +1,6 @@
 "use client";
 
+import { getCurrentUser, logout as logoutWithApi } from "@/lib/auth-api";
 import React, { useEffect, useState, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -7,18 +8,6 @@ import Sidebar from "@/components/layout/sidebar";
 import Header from "@/components/layout/header";
 
 type UserStatus = "online" | "busy" | "offline";
-
-interface PortalUser {
-    id?: number | string;
-    fullName?: string;
-    name?: string;
-    email?: string;
-    brandId?: number | null;
-    brandScope?: string | null;
-    role?: string;
-    roleCode?: string;
-    roles?: string[];
-}
 
 const SETTINGS_STORAGE_KEY = "scentstation_platform_settings_v2";
 
@@ -100,56 +89,43 @@ export default function PortalLayout({
     /* ---------------------------------------------------------
        2. ĐỒNG BỘ PHIÊN ĐĂNG NHẬP & VAI TRÒ (RBAC) 2 CHIỀU VỚI /login, /users, /profile
     --------------------------------------------------------- */
-    const verifyAndSyncSession = useCallback(() => {
+    const verifyAndSyncSession = useCallback(async () => {
         const token =
             sessionStorage.getItem("scentstation-token") ||
             localStorage.getItem("scentstation-token");
-        const savedUser =
-            sessionStorage.getItem("scentstation-user") ||
-            localStorage.getItem("scentstation-user");
 
-        if (!token || !savedUser) {
+        if (!token) {
             router.replace("/login");
             return;
         }
 
+        sessionStorage.setItem("scentstation-token", token);
+
         try {
-            const user: PortalUser = JSON.parse(savedUser);
-            const resolvedRole =
-                user.roles?.[0] || user.roleCode || user.role || "PSA";
-            const resolvedName = user.fullName || user.name;
+            const user = await getCurrentUser();
+            const roleCode = user.roles[0] ?? "VW";
+            const portalUser = {
+                ...user,
+                name: user.fullName,
+                role: roleCode,
+                roleCode,
+            };
 
-            if (!resolvedName || !resolvedRole) {
-                throw new Error("Invalid user session");
-            }
-
-            // Đảm bảo cả sessionStorage và localStorage luôn đồng nhất cho mọi màn hình đọc
-            if (!sessionStorage.getItem("scentstation-user")) {
-                sessionStorage.setItem("scentstation-user", savedUser);
-            }
-            if (!sessionStorage.getItem("scentstation-token")) {
-                sessionStorage.setItem("scentstation-token", token);
-            }
-
-            setRole(resolvedRole);
+            sessionStorage.setItem("scentstation-user", JSON.stringify(portalUser));
+            setRole(roleCode);
             setIsCheckingAuth(false);
-        } catch {
-            sessionStorage.removeItem("scentstation-token");
-            sessionStorage.removeItem("scentstation-user");
-            sessionStorage.removeItem("scentstation-remember");
-            localStorage.removeItem("scentstation-token");
-            localStorage.removeItem("scentstation-user");
-
+        } catch (error) {
+            console.error("Could not verify the current session.", error);
             router.replace("/login");
         }
     }, [router]);
 
     useEffect(() => {
-        verifyAndSyncSession();
+        void verifyAndSyncSession();
         syncGlobalThemeFromSettings();
 
         const handleGlobalSync = () => {
-            verifyAndSyncSession();
+            void verifyAndSyncSession();
             syncGlobalThemeFromSettings();
         };
 
@@ -164,18 +140,11 @@ export default function PortalLayout({
         };
     }, [verifyAndSyncSession, syncGlobalThemeFromSettings, pathname]);
 
-    function handleLogout() {
-        sessionStorage.removeItem("scentstation-token");
-        sessionStorage.removeItem("scentstation-user");
-        sessionStorage.removeItem("scentstation-remember");
-        sessionStorage.removeItem("scentstation-demo-user");
-        sessionStorage.removeItem("scentstation-demo-role");
-        sessionStorage.removeItem("scentstation-demo-remember");
-
+    async function handleLogout() {
+        await logoutWithApi();
         localStorage.removeItem("scentstation-token");
         localStorage.removeItem("scentstation-user");
         localStorage.removeItem("scentstation-remember");
-
         router.replace("/login");
     }
 

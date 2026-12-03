@@ -35,6 +35,8 @@ import {
 import Link from "next/link";
 import styles from "./machines.module.css";
 import { InternalRole, ROLE_PERMISSIONS, normalizeRole } from "@/lib/rbac";
+import { getMachines } from "@/lib/machines-api";
+import type { MachineResponse } from "@/lib/machines-api";
 
 interface MachineSlotCartridge {
     slotLabel: string;
@@ -59,14 +61,14 @@ interface KioskMachineItem {
     status: "ONLINE" | "OFFLINE" | "MAINTENANCE";
     connectionStatus: "ONLINE" | "OFFLINE";
     operatingStatus: "ACTIVE" | "MAINTENANCE" | "DISABLED" | "ERROR";
-    activeSlots: number;
-    totalSlots: number;
+    activeSlots: number | null;
+    totalSlots: number | null;
     lastActivity: string;
     firmwareVersion: string;
     configVersion: string;
     chamberTemp: string;
-    todaySprays: number;
-    todayRevenue: number;
+    todaySprays: number | null;
+    todayRevenue: number | null;
     slots: MachineSlotCartridge[];
 }
 
@@ -140,7 +142,9 @@ export default function MachinesPage() {
     const [activeUserName, setActiveUserName] = useState<string>("Platform Super Administrator");
     const [lockedBrandScope, setLockedBrandScope] = useState<string | null>(null);
 
-    const [machines, setMachines] = useState<KioskMachineItem[]>(INITIAL_FLEET_MACHINES);
+    const [machines, setMachines] = useState<KioskMachineItem[]>([]);
+    const [isLoadingMachines, setIsLoadingMachines] = useState(true);
+    const [machinesApiError, setMachinesApiError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("ALL");
     const [brandFilter, setBrandFilter] = useState<string>("ALL");
@@ -162,11 +166,11 @@ export default function MachinesPage() {
 
     // Phân quyền chuẩn theo 6 vai trò nội bộ (src/lib/rbac.ts)
     const roleConfig = ROLE_PERMISSIONS[currentRole];
-    const canProvisionMachine = currentRole === "OM";
-    const canControlPowerOrOta = currentRole === "OM";
-    const canToggleMaintenance = currentRole === "OM" || currentRole === "TE";
-    const canDiagnosticSpray = currentRole === "TE";
-    const canRefillSlot = currentRole === "IS";
+    const canProvisionMachine = false;
+    const canControlPowerOrOta = false;
+    const canToggleMaintenance = false;
+    const canDiagnosticSpray = false;
+    const canRefillSlot = false;
 
     useEffect(() => {
         const handleOutside = (e: MouseEvent) => {
@@ -227,7 +231,7 @@ export default function MachinesPage() {
         [activeUserName, currentRole]
     );
 
-    const loadAndReconcileFleet = useCallback(() => {
+    const loadAndReconcileFleet = useCallback(async () => {
         try {
             const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);
             if (savedLang && (savedLang.toLowerCase() === "vi" || savedLang.toLowerCase() === "en")) {
@@ -249,32 +253,41 @@ export default function MachinesPage() {
                 }
             }
 
-            const rawMatrix = localStorage.getItem(KIOSK_PER_UNIT_STOCK_KEY);
-            const perKioskMatrix: Record<string, Record<string, number>> = rawMatrix ? JSON.parse(rawMatrix) : {};
-
-            let workingFleet: KioskMachineItem[] = [...INITIAL_FLEET_MACHINES];
-            const rawMachines = localStorage.getItem(MACHINES_STORAGE_KEY);
-            if (rawMachines) {
-                const parsed = JSON.parse(rawMachines);
-                if (Array.isArray(parsed) && parsed.length > 0) workingFleet = parsed;
-            }
-
-            workingFleet = workingFleet.map((m) => {
-                const kLower = m.code.toLowerCase();
-                const syncedSlots = m.slots.map((sl) => {
-                    const matrixMl = perKioskMatrix[kLower]?.[sl.fragranceName.trim().toLowerCase()];
-                    return typeof matrixMl === "number" ? { ...sl, remainingMl: Number(matrixMl) } : sl;
-                });
+            setIsLoadingMachines(true);
+            setMachinesApiError(null);
+            const toMachineItem = (machine: MachineResponse): KioskMachineItem => {
+                const connectionStatus = machine.connectionStatus === "ONLINE" ? "ONLINE" : "OFFLINE";
+                const operatingStatus = machine.operatingStatus as KioskMachineItem["operatingStatus"];
+                const status = operatingStatus === "MAINTENANCE"
+                    ? "MAINTENANCE"
+                    : connectionStatus === "OFFLINE" || operatingStatus === "DISABLED" ? "OFFLINE" : "ONLINE";
                 return {
-                    ...m,
-                    slots: syncedSlots,
-                    activeSlots: computeDynamicActiveSlots(m.status, syncedSlots),
+                    id: String(machine.id),
+                    code: machine.deviceIdentity,
+                    serialNumber: machine.serialNumber,
+                    deviceIdentity: machine.deviceIdentity,
+                    brand: machine.brandName,
+                    locationName: machine.locationName ?? "—",
+                    address: "—",
+                    status,
+                    connectionStatus,
+                    operatingStatus,
+                    activeSlots: null,
+                    totalSlots: null,
+                    lastActivity: "—",
+                    firmwareVersion: machine.firmwareVersion ?? "—",
+                    configVersion: "—",
+                    chamberTemp: "—",
+                    todaySprays: null,
+                    todayRevenue: null,
+                    slots: [],
                 };
-            });
-
-            setMachines(workingFleet);
-        } catch {
-            // Safe fallback
+            };
+            setMachines((await getMachines()).map(toMachineItem));
+        } catch (error) {
+            setMachinesApiError(error instanceof Error ? error.message : "Unable to load machines.");
+        } finally {
+            setIsLoadingMachines(false);
         }
     }, []);
 
@@ -519,6 +532,27 @@ export default function MachinesPage() {
                     </div>
                 </div>
 
+                {machinesApiError && (
+                    <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem" }}>
+                        {lang === "en" ? "Unable to load machines:" : "Không tải được danh sách máy:"} {machinesApiError}
+                        <button type="button" onClick={loadAndReconcileFleet} className={styles.secondaryGoldBtn} style={{ marginLeft: "0.75rem" }}>
+                            <RefreshCw size={13} /> {lang === "en" ? "Retry" : "Thử lại"}
+                        </button>
+                    </div>
+                )}
+                {isLoadingMachines && (
+                    <p role="status" style={{ color: "#CBD5E1", padding: "0.75rem" }}>
+                        {lang === "en" ? "Loading machines…" : "Đang tải danh sách máy…"}
+                    </p>
+                )}
+                {!isLoadingMachines && !machinesApiError && (
+                    <p style={{ color: "#94A3B8", padding: "0 0.75rem" }}>
+                        {lang === "en"
+                            ? "Machine data is read-only here. Slot counts, telemetry, address and machine controls are not provided by the current read API."
+                            : "Màn hình máy đang ở chế độ chỉ đọc. API hiện chưa cung cấp số khe, telemetry, địa chỉ và các thao tác điều khiển máy."}
+                    </p>
+                )}
+
                 {/* BỘ LỌC */}
                 <div className={styles.filterBar}>
                     <div className={styles.searchWrapper}>
@@ -628,8 +662,8 @@ export default function MachinesPage() {
                             {filteredMachines.map((m) => (
                                 <tr key={m.id} onClick={() => setSelectedMachineId(m.id)} style={{ borderBottom: "1px solid rgba(255,255,255,0.06)", cursor: "pointer" }}>
                                     <td style={{ padding: "0.75rem", fontWeight: 700 }}>{m.code}<div style={{ fontSize: "0.74rem", color: "#D4AF37" }}>{m.brand}</div></td>
-                                    <td style={{ padding: "0.75rem" }}>{m.locationName}<div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{m.address}</div></td>
-                                    <td style={{ padding: "0.75rem", fontWeight: 700, color: m.activeSlots > 0 ? "#34D399" : "#F87171" }}>{m.activeSlots}/{m.totalSlots}</td>
+                                    <td style={{ padding: "0.75rem" }}>{m.locationName}</td>
+                                    <td style={{ padding: "0.75rem", fontWeight: 700 }}>{m.activeSlots === null ? "—" : `${m.activeSlots}/${m.totalSlots}`}</td>
                                     <td style={{ padding: "0.75rem", fontSize: "0.8rem" }}>{m.firmwareVersion}</td>
                                     <td style={{ padding: "0.75rem" }}>{renderStatusBadge(m.status)}</td>
                                     <td style={{ padding: "0.75rem", textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
@@ -661,7 +695,7 @@ export default function MachinesPage() {
                                     <div className={styles.infoBox}>
                                         <div className={styles.infoRow}>
                                             <span className={styles.infoLabel}>{lang === "en" ? "Ready Slots" : "Khoang sẵn sàng"}</span>
-                                            <span className={styles.infoValue}>{machine.activeSlots}/{machine.totalSlots}</span>
+                                            <span className={styles.infoValue}>{machine.activeSlots === null ? "—" : `${machine.activeSlots}/${machine.totalSlots}`}</span>
                                         </div>
                                         <div className={styles.infoRow}>
                                             <span className={styles.infoLabel}>{lang === "en" ? "Last Sync" : "Liên lạc cuối"}</span>

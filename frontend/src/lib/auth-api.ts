@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { mockLogin, type LoginResponse } from "@/mocks";
+import { mockLogin, type AuthUser, type LoginResponse } from "@/mocks";
 
 /**
  * The screens were built against the short role codes, and the backend sends
@@ -62,6 +62,17 @@ export async function login(
     };
 }
 
+export async function getCurrentUser(): Promise<AuthUser> {
+    const user = await api<AuthUser>("/api/auth/me", {
+        method: "GET",
+    });
+
+    return {
+        ...user,
+        roles: (user.roles ?? []).map(toRoleCode),
+    };
+}
+
 /**
  * Discarding the session. The token is stateless, so signing out is a local
  * discard; the call is made so the backend can audit it, and a failure to
@@ -76,7 +87,16 @@ export async function logout(): Promise<void> {
         // The backend being unreachable is not a reason to stay signed in.
     } finally {
         if (typeof window !== "undefined") {
-            sessionStorage.clear();
+            for (const key of [
+                "scentstation-token",
+                "scentstation-user",
+                "scentstation-remember",
+                "scentstation-demo-user",
+                "scentstation-demo-role",
+                "scentstation-demo-remember",
+            ]) {
+                sessionStorage.removeItem(key);
+            }
         }
     }
 }
