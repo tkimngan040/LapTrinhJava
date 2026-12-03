@@ -1,6 +1,7 @@
 // noinspection SpellCheckingInspection
 "use client";
 
+import { login as loginWithApi } from "@/lib/auth-api";
 import React, { useState, useEffect, useRef, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -53,7 +54,7 @@ const ROLE_ACCESS_MAP: Record<string, AuthenticatedRoleCode[]> = {
     "/machines": ["PSA", "BA", "OM", "TE", "IS"],
     "/transactions": ["PSA", "BA", "OM", "VW"],
     "/inventory": ["PSA", "BA", "OM", "IS"],
-    "/refill": ["PSA", "BA", "OM", "TE", "IS"],
+    "/refill": ["PSA", "BA", "OM", "IS"],
     "/maintenance": ["PSA", "BA", "OM", "TE"],
     "/users": ["PSA", "BA"],
     "/reports": ["PSA", "BA", "OM", "VW"],
@@ -222,15 +223,6 @@ export default function LoginPage() {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const isMountedRef = useRef<boolean>(true);
     const hasInitializedUrlRef = useRef<boolean>(false);
-    const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-    const registerTimeout = useCallback((fn: () => void, ms: number) => {
-        const t = setTimeout(() => {
-            if (isMountedRef.current) fn();
-        }, ms);
-        timersRef.current.push(t);
-        return t;
-    }, []);
 
     const [isVideoMuted, setIsVideoMuted] = useState<boolean>(true);
     const [language, setLanguage] = useState<"en" | "vi">("vi");
@@ -572,8 +564,6 @@ export default function LoginPage() {
 
         return () => {
             isMountedRef.current = false;
-            timersRef.current.forEach((t) => clearTimeout(t));
-            timersRef.current = [];
         };
     }, []);
 
@@ -622,95 +612,62 @@ export default function LoginPage() {
         if (!valid) return;
 
         setLoading(true);
-        await new Promise<void>((resolve) => {
-            registerTimeout(() => resolve(), 320);
-        });
-        if (!isMountedRef.current) return;
+        try {
+            const result = await loginWithApi(cleanEmail, password);
+            const roleCode = result.user.roles[0] ?? "VW";
+            const portalUser = {
+                ...result.user,
+                name: result.user.fullName,
+                role: roleCode,
+                roleCode,
+            };
+            const isRemember = rememberMeRef.current;
 
-        const matched = ENTERPRISE_SEED_ACCOUNTS.find(
-            (item) => item.email.toLowerCase() === cleanEmail
-        );
+            sessionStorage.setItem("scentstation-token", result.token);
+            sessionStorage.setItem("scentstation-user", JSON.stringify(portalUser));
+            sessionStorage.setItem("scentstation-remember", String(isRemember));
+            sessionStorage.removeItem("scentstation-demo-user");
+            sessionStorage.removeItem("scentstation-demo-role");
+            sessionStorage.removeItem("scentstation-demo-remember");
 
-        if (!matched) {
-            setAuthError(t.errGenericCredentials);
+            if (isRemember) {
+                localStorage.setItem("scentstation-token", result.token);
+                localStorage.setItem("scentstation-user", JSON.stringify(portalUser));
+                localStorage.setItem("scentstation-remember", "true");
+            } else {
+                localStorage.removeItem("scentstation-token");
+                localStorage.removeItem("scentstation-user");
+                localStorage.removeItem("scentstation-remember");
+            }
+
             appendSecurityAuditLog({
-                actor: cleanEmail,
-                role: "UNAUTHENTICATED",
-                tenant: null,
-                action: "LOGIN_FAILED_UNKNOWN_USER",
-                entityId: cleanEmail,
-                severity: "WARNING",
-                details: { attemptedEmail: cleanEmail },
+                actor: result.user.fullName,
+                role: roleCode,
+                tenant: result.user.brandScope ?? null,
+                action: "LOGIN_SUCCESS",
+                entityId: result.user.email,
+                severity: "INFO",
+                details: { method: "PASSWORD", rememberMe: isRemember },
             });
-            setLoading(false);
-            return;
-        }
 
-        const failCount = failedAttempts[cleanEmail] || 0;
-        const isSeedLocked = matched.status === "LOCKED" && !unlockedEmails[cleanEmail];
-        const matchedLabel = language === "en" ? matched.accountLabelEn : matched.accountLabelVi;
-
-        if (isSeedLocked || failCount >= 5) {
+            const defaultRouteByRole: Record<string, string> = {
+                PSA: "/dashboard",
+                BA: "/dashboard",
+                OM: "/dashboard",
+                TE: "/maintenance",
+                IS: "/inventory",
+                VW: "/dashboard",
+            };
+            router.push(defaultRouteByRole[roleCode] ?? "/dashboard");
+        } catch (error) {
             setAuthError(
-                language === "en"
-                    ? `Account (${cleanEmail}) is locked due to security policy or 5 failed attempts.`
-                    : `Tài khoản (${cleanEmail}) đang bị khóa do chính sách bảo mật hoặc nhập sai quá 5 lần.`
+                error instanceof Error ? error.message : t.errGenericCredentials
             );
-            appendSecurityAuditLog({
-                actor: matchedLabel,
-                role: matched.roleCode,
-                tenant: matched.brandTenant,
-                action: "LOGIN_REFUSED_ACCOUNT_LOCKED",
-                entityId: cleanEmail,
-                severity: "ERROR",
-                details: { failCount, status: "LOCKED" },
-            });
-            setLoading(false);
-            return;
+        } finally {
+            if (isMountedRef.current) {
+                setLoading(false);
+            }
         }
-
-        const activePassword = updatedPasswords[cleanEmail] || matched.passwordPlain;
-
-        if (password !== activePassword) {
-            const nextFail = failCount + 1;
-            const nextFailMap = { ...failedAttempts, [cleanEmail]: nextFail };
-            setFailedAttempts(nextFailMap);
-            persistSecurityState(nextFailMap, updatedPasswords, unlockedEmails);
-
-            const left = Math.max(0, 5 - nextFail);
-            appendSecurityAuditLog({
-                actor: matchedLabel,
-                role: matched.roleCode,
-                tenant: matched.brandTenant,
-                action: left === 0 ? "ACCOUNT_LOCKED_MAX_ATTEMPTS" : "LOGIN_FAILED_WRONG_PASSWORD",
-                entityId: cleanEmail,
-                severity: left === 0 ? "ERROR" : "WARNING",
-                details: { failedAttemptNumber: nextFail, remainingAttempts: left },
-            });
-
-            setAuthError(
-                left === 0
-                    ? language === "en"
-                        ? `Account "${cleanEmail}" is now locked after 5 failed attempts.`
-                        : `Tài khoản "${cleanEmail}" đã bị khóa sau 5 lần nhập sai.`
-                    : language === "vi"
-                        ? `Sai mật khẩu. Còn ${left}/5 lần thử trước khi bị khóa.`
-                        : `Invalid password. ${left}/5 attempt(s) remaining before lockout.`
-            );
-            setLoading(false);
-            return;
-        }
-
-        if (matched.requires2FA) {
-            setPending2FAUser(matched);
-            setOtpInput("");
-            setOtpError("");
-            setLoading(false);
-            return;
-        }
-
-        establishAuthenticatedSession(matched, "PASSWORD");
-        setLoading(false);
     };
 
     const handleVerify2FASubmit = (e: FormEvent) => {

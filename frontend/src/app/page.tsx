@@ -116,7 +116,7 @@ const ROLE_ACCESS_MAP: Record<string, RoleCode[]> = {
     "/machines": ["PSA", "BA", "OM", "TE", "IS"],
     "/transactions": ["PSA", "BA", "OM", "VW"],
     "/inventory": ["PSA", "BA", "OM", "IS"],
-    "/refill": ["PSA", "BA", "OM", "TE", "IS"],
+    "/refill": ["PSA", "BA", "OM", "IS"],
     "/maintenance": ["PSA", "BA", "OM", "TE"],
     "/users": ["PSA", "BA"],
     "/reports": ["PSA", "BA", "OM", "VW"],
@@ -1582,7 +1582,7 @@ export default function ScentStationLandingPage() {
                         </a>
                         <button
                             type="button"
-                            onClick={() => router.push(`/kiosk/${selectedKioskCode}`)}
+                            onClick={() => router.push(`/kiosk/${encodeURIComponent(activeKiosk.deviceIdentity)}`)}
                             className={styles.navLinkItem}
                             title={
                                 lang === "en"
@@ -1682,7 +1682,7 @@ export default function ScentStationLandingPage() {
 
                             <button
                                 type="button"
-                                onClick={() => router.push(`/kiosk/${selectedKioskCode}`)}
+                                onClick={() => router.push(`/kiosk/${encodeURIComponent(activeKiosk.deviceIdentity)}`)}
                                 className={styles.ctaGlassSecondaryBtn}
                                 title={
                                     lang === "en"
@@ -1969,7 +1969,7 @@ export default function ScentStationLandingPage() {
                         <div style={{ display: "flex", gap: "0.65rem" }}>
                             <button
                                 type="button"
-                                onClick={() => router.push(`/kiosk/${activeKiosk.code}`)}
+                                onClick={() => router.push(`/kiosk/${encodeURIComponent(activeKiosk.deviceIdentity)}`)}
                                 className={styles.loginPrimaryBtn}
                                 style={{ flex: 1 }}
                             >
