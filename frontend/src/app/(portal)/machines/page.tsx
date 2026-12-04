@@ -35,18 +35,19 @@ import {
 import Link from "next/link";
 import styles from "./machines.module.css";
 import { InternalRole, ROLE_PERMISSIONS, normalizeRole } from "@/lib/rbac";
-import { getMachines } from "@/lib/machines-api";
-import type { MachineResponse } from "@/lib/machines-api";
+import { getMachines, getMachineSlots } from "@/lib/machines-api";
+import type { MachineResponse, MachineSlotResponse } from "@/lib/machines-api";
 
 interface MachineSlotCartridge {
     slotLabel: string;
     fragranceName: string;
     brand: string;
-    remainingMl: number;
-    capacityMl: number;
+    remainingMl: number | null;
+    capacityMl: number | null;
     lowStockThresholdMl?: number;
     productStatus?: "ACTIVE" | "INACTIVE" | "DRAFT";
     pricePerSpray?: number;
+    status?: string;
 }
 
 interface KioskMachineItem {
@@ -72,74 +73,26 @@ interface KioskMachineItem {
     slots: MachineSlotCartridge[];
 }
 
-const INITIAL_FLEET_MACHINES: KioskMachineItem[] = [
-    {
-        id: "demo-device", code: "demo-device", serialNumber: "SN-2026-8801", deviceIdentity: "DEV-SGN-8801", brand: "Creed", locationName: "Diamond Plaza Atrium", address: "34 Lê Duẩn, Q.1, TP.HCM", coordinates: { lat: "10.7801", lng: "106.6983" },
-        status: "ONLINE", connectionStatus: "ONLINE", operatingStatus: "ACTIVE", activeSlots: 4, totalSlots: 4, lastActivity: "2s", firmwareVersion: "v2.4.8-LTS", configVersion: "cfg-2026.11", chamberTemp: "21.2°C", todaySprays: 42, todayRevenue: 815000,
-        slots: [
-            { slotLabel: "Slot 01", fragranceName: "Creed Aventus", brand: "Creed", remainingMl: 11.5, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 20000 },
-            { slotLabel: "Slot 02", fragranceName: "Le Labo Another 13", brand: "Le Labo", remainingMl: 13.5, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 18000 },
-            { slotLabel: "Slot 03", fragranceName: "Parfums de Marly Sedley", brand: "Parfums de Marly", remainingMl: 68.0, capacityMl: 125, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 18500 },
-            { slotLabel: "Slot 04", fragranceName: "MFK Baccarat Rouge 540", brand: "Maison Francis Kurkdjian", remainingMl: 9.0, capacityMl: 70, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 21000 },
-        ],
-    },
-    {
-        id: "KIOSK-SGN-01", code: "KIOSK-SGN-01", serialNumber: "SN-2026-8802", deviceIdentity: "DEV-SGN-8802", brand: "Chanel", locationName: "Saigon Centre Takashimaya", address: "65 Lê Lợi, Q.1, TP.HCM", coordinates: { lat: "10.7731", lng: "106.7012" },
-        status: "ONLINE", connectionStatus: "ONLINE", operatingStatus: "ACTIVE", activeSlots: 4, totalSlots: 4, lastActivity: "4s", firmwareVersion: "v2.4.8-LTS", configVersion: "cfg-2026.11", chamberTemp: "21.4°C", todaySprays: 56, todayRevenue: 840000,
-        slots: [
-            { slotLabel: "Slot 01", fragranceName: "Acqua Di Gio", brand: "Giorgio Armani", remainingMl: 78.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 12000 },
-            { slotLabel: "Slot 02", fragranceName: "Acqua Di Gio Profondo", brand: "Giorgio Armani", remainingMl: 64.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 14000 },
-            { slotLabel: "Slot 03", fragranceName: "Bleu de Chanel", brand: "Chanel", remainingMl: 12.5, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 15000 },
-            { slotLabel: "Slot 04", fragranceName: "Miss Dior Blooming Bouquet", brand: "Dior", remainingMl: 76.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 13500 },
-        ],
-    },
-    {
-        id: "KIOSK-SGN-02", code: "KIOSK-SGN-02", serialNumber: "SN-2026-8803", deviceIdentity: "DEV-SGN-8803", brand: "Yves Saint Laurent", locationName: "Vincom Đồng Khởi", address: "72 Lê Thánh Tôn, Q.1, TP.HCM", coordinates: { lat: "10.7780", lng: "106.7018" },
-        status: "ONLINE", connectionStatus: "ONLINE", operatingStatus: "ACTIVE", activeSlots: 4, totalSlots: 4, lastActivity: "8s", firmwareVersion: "v2.4.8-LTS", configVersion: "cfg-2026.11", chamberTemp: "21.8°C", todaySprays: 38, todayRevenue: 532000,
-        slots: [
-            { slotLabel: "Slot 01", fragranceName: "Coco Mademoiselle", brand: "Chanel", remainingMl: 82.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 15500 },
-            { slotLabel: "Slot 02", fragranceName: "Burberry Goddess", brand: "Burberry", remainingMl: 71.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 13000 },
-            { slotLabel: "Slot 03", fragranceName: "Jean Paul Gaultier Le Male", brand: "Jean Paul Gaultier", remainingMl: 77.0, capacityMl: 125, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 13000 },
-            { slotLabel: "Slot 04", fragranceName: "Versace Eros", brand: "Versace", remainingMl: 83.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 12500 },
-        ],
-    },
-    {
-        id: "KIOSK-HN-02", code: "KIOSK-HN-02", serialNumber: "SN-2026-8805", deviceIdentity: "DEV-HAN-8805", brand: "Maison Margiela", locationName: "Tràng Tiền Plaza", address: "24 Hai Bà Trưng, Hà Nội", coordinates: { lat: "21.0245", lng: "105.8535" },
-        status: "MAINTENANCE", connectionStatus: "ONLINE", operatingStatus: "MAINTENANCE", activeSlots: 0, totalSlots: 4, lastActivity: "18m", firmwareVersion: "v2.4.6-LTS", configVersion: "cfg-2026.10", chamberTemp: "23.1°C", todaySprays: 14, todayRevenue: 203000,
-        slots: [
-            { slotLabel: "Slot 01", fragranceName: "Replica By the Fireplace", brand: "Maison Margiela", remainingMl: 80.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 14500 },
-            { slotLabel: "Slot 02", fragranceName: "Replica Jazz Club", brand: "Maison Margiela", remainingMl: 67.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 14500 },
-            { slotLabel: "Slot 03", fragranceName: "Narciso Rodriguez Pure Musc", brand: "Narciso Rodriguez", remainingMl: 74.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 13500 },
-            { slotLabel: "Slot 04", fragranceName: "Tom Ford Black Orchid", brand: "Tom Ford", remainingMl: 48.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 16000 },
-        ],
-    },
-    {
-        id: "KIOSK-004", code: "KIOSK-004", serialNumber: "SN-2026-8807", deviceIdentity: "DEV-SGN-8807", brand: "Tom Ford", locationName: "Aeon Mall Tân Phú", address: "30 Bờ Bao Tân Thắng, TP.HCM", coordinates: undefined,
-        status: "OFFLINE", connectionStatus: "OFFLINE", operatingStatus: "ERROR", activeSlots: 0, totalSlots: 4, lastActivity: "2h", firmwareVersion: "v2.4.5-LTS", configVersion: "cfg-2026.09", chamberTemp: "24.2°C", todaySprays: 9, todayRevenue: 144000,
-        slots: [
-            { slotLabel: "Slot 01", fragranceName: "Tom Ford Black Orchid", brand: "Tom Ford", remainingMl: 0.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 16000 },
-            { slotLabel: "Slot 02", fragranceName: "Valentino Born in Roma", brand: "Valentino", remainingMl: 81.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 13000 },
-            { slotLabel: "Slot 03", fragranceName: "Versace Bright Crystal", brand: "Versace", remainingMl: 62.0, capacityMl: 90, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 11500 },
-            { slotLabel: "Slot 04", fragranceName: "Versace Dylan Blue", brand: "Versace", remainingMl: 77.0, capacityMl: 100, lowStockThresholdMl: 15, productStatus: "ACTIVE", pricePerSpray: 12000 },
-        ],
-    },
-];
-
-const MACHINES_STORAGE_KEY = "scentstation_commercial_machines_v2";
-const KIOSK_PER_UNIT_STOCK_KEY = "scentstation_per_kiosk_stock_matrix_v2";
-const AUDIT_LOGS_STORAGE_KEY = "scentstation_audit_logs_v2";
 const LANGUAGE_STORAGE_KEY = "scentstation_preferred_lang_v1";
 
-function computeDynamicActiveSlots(status: KioskMachineItem["status"], slots: MachineSlotCartridge[]): number {
-    if (status === "OFFLINE" || status === "MAINTENANCE") return 0;
-    return slots.filter((s) => s.remainingMl >= 0.12 && (!s.productStatus || s.productStatus === "ACTIVE")).length;
+function mapSlotResponse(slot: MachineSlotResponse, brandName: string): MachineSlotCartridge {
+    return {
+        slotLabel: `Slot 0${slot.slotNumber}`,
+        fragranceName: slot.productName ?? "—",
+        brand: brandName,
+        remainingMl: null,
+        capacityMl: null,
+        lowStockThresholdMl: slot.lowStockThreshold,
+        productStatus: slot.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+        pricePerSpray: slot.effectivePrice,
+        status: slot.status,
+    };
 }
 
 export default function MachinesPage() {
     const brandDropdownRef = useRef<HTMLDivElement | null>(null);
     const [lang, setLang] = useState<"en" | "vi">("vi");
     const [currentRole, setCurrentRole] = useState<InternalRole>("PSA");
-    const [activeUserName, setActiveUserName] = useState<string>("Platform Super Administrator");
     const [lockedBrandScope, setLockedBrandScope] = useState<string | null>(null);
 
     const [machines, setMachines] = useState<KioskMachineItem[]>([]);
@@ -153,7 +106,7 @@ export default function MachinesPage() {
     const [mapZoom, setMapZoom] = useState<number>(1);
 
     const [selectedMachineId, setSelectedMachineId] = useState<string | null>(null);
-    const [mapFocusedId, setMapFocusedId] = useState<string>("demo-device");
+    const [mapFocusedId, setMapFocusedId] = useState<string>("");
     const [toastMessage, setToastMessage] = useState<string | null>(null);
 
     const [isAddMachineOpen, setIsAddMachineOpen] = useState<boolean>(false);
@@ -165,6 +118,7 @@ export default function MachinesPage() {
     const [formError, setFormError] = useState<string>("");
 
     // Phân quyền chuẩn theo 6 vai trò nội bộ (src/lib/rbac.ts)
+    // API hiện tại chỉ hỗ trợ đọc danh sách máy và khe chứa
     const roleConfig = ROLE_PERMISSIONS[currentRole];
     const canProvisionMachine = false;
     const canControlPowerOrOta = false;
@@ -206,31 +160,6 @@ export default function MachinesPage() {
         return st === "ONLINE" ? "Sẵn sàng" : st === "MAINTENANCE" ? "Bảo trì" : "Mất kết nối";
     };
 
-    const appendMachineAuditLog = useCallback(
-        (action: string, entityId: string, details: Record<string, unknown>) => {
-            try {
-                const rawLogs = localStorage.getItem(AUDIT_LOGS_STORAGE_KEY);
-                const logs = rawLogs ? JSON.parse(rawLogs) : [];
-                logs.unshift({
-                    id: `AUD-${Date.now().toString().slice(-4)}`,
-                    timestamp: new Date().toISOString(),
-                    actor: activeUserName,
-                    role: currentRole,
-                    action,
-                    entityType: "MACHINES",
-                    entityId,
-                    severity: "INFO",
-                    newValues: details,
-                    sourceIp: "127.0.0.1",
-                });
-                localStorage.setItem(AUDIT_LOGS_STORAGE_KEY, JSON.stringify(logs.slice(0, 250)));
-            } catch {
-                // Safe fallback
-            }
-        },
-        [activeUserName, currentRole]
-    );
-
     const loadAndReconcileFleet = useCallback(async () => {
         try {
             const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);
@@ -243,7 +172,6 @@ export default function MachinesPage() {
                 const parsedUser = JSON.parse(rawUser);
                 const resolvedRole = normalizeRole(parsedUser.roleCode || parsedUser.role || parsedUser.roles?.[0]);
                 setCurrentRole(resolvedRole);
-                setActiveUserName(parsedUser.fullName || parsedUser.name || ROLE_PERMISSIONS[resolvedRole].label);
                 const scope = parsedUser.brandScope || parsedUser.brand || null;
                 if (resolvedRole === "BA" && scope) {
                     setLockedBrandScope(scope);
@@ -255,12 +183,36 @@ export default function MachinesPage() {
 
             setIsLoadingMachines(true);
             setMachinesApiError(null);
-            const toMachineItem = (machine: MachineResponse): KioskMachineItem => {
+
+            const apiMachines = await getMachines();
+            const slotsByMachine = await Promise.all(
+                apiMachines.map(async (machine) => {
+                    try {
+                        return await getMachineSlots(machine.id);
+                    } catch {
+                        return [] as MachineSlotResponse[];
+                    }
+                })
+            );
+
+            const mapped: KioskMachineItem[] = apiMachines.map((machine: MachineResponse, idx: number) => {
                 const connectionStatus = machine.connectionStatus === "ONLINE" ? "ONLINE" : "OFFLINE";
                 const operatingStatus = machine.operatingStatus as KioskMachineItem["operatingStatus"];
-                const status = operatingStatus === "MAINTENANCE"
-                    ? "MAINTENANCE"
-                    : connectionStatus === "OFFLINE" || operatingStatus === "DISABLED" ? "OFFLINE" : "ONLINE";
+                const status: KioskMachineItem["status"] =
+                    operatingStatus === "MAINTENANCE"
+                        ? "MAINTENANCE"
+                        : connectionStatus === "OFFLINE" || operatingStatus === "DISABLED"
+                            ? "OFFLINE"
+                            : "ONLINE";
+
+                const rawSlots = slotsByMachine[idx] ?? [];
+                const mappedSlots = rawSlots.map((sl) => mapSlotResponse(sl, machine.brandName));
+                const activeSlotCount = rawSlots.length > 0
+                    ? status === "ONLINE"
+                        ? rawSlots.filter((sl) => sl.status === "ACTIVE").length
+                        : 0
+                    : null;
+
                 return {
                     id: String(machine.id),
                     code: machine.deviceIdentity,
@@ -268,22 +220,26 @@ export default function MachinesPage() {
                     deviceIdentity: machine.deviceIdentity,
                     brand: machine.brandName,
                     locationName: machine.locationName ?? "—",
-                    address: "—",
+                    address: machine.locationName ?? "—",
                     status,
                     connectionStatus,
                     operatingStatus,
-                    activeSlots: null,
-                    totalSlots: null,
-                    lastActivity: "—",
+                    activeSlots: activeSlotCount,
+                    totalSlots: rawSlots.length > 0 ? rawSlots.length : null,
+                    lastActivity: connectionStatus === "ONLINE" ? "Live" : "—",
                     firmwareVersion: machine.firmwareVersion ?? "—",
                     configVersion: "—",
                     chamberTemp: "—",
                     todaySprays: null,
                     todayRevenue: null,
-                    slots: [],
+                    slots: mappedSlots,
                 };
-            };
-            setMachines((await getMachines()).map(toMachineItem));
+            });
+
+            setMachines(mapped);
+            if (mapped.length > 0) {
+                setMapFocusedId((prev) => (prev && mapped.some((m) => m.id === prev) ? prev : mapped[0].id));
+            }
         } catch (error) {
             setMachinesApiError(error instanceof Error ? error.message : "Unable to load machines.");
         } finally {
@@ -292,8 +248,8 @@ export default function MachinesPage() {
     }, []);
 
     useEffect(() => {
-        loadAndReconcileFleet();
-        const handleSync = () => loadAndReconcileFleet();
+        void loadAndReconcileFleet();
+        const handleSync = () => void loadAndReconcileFleet();
         window.addEventListener("storage", handleSync);
         window.addEventListener("focus", handleSync);
         window.addEventListener("scentstation-sync", handleSync);
@@ -304,146 +260,43 @@ export default function MachinesPage() {
         };
     }, [loadAndReconcileFleet]);
 
-    const persistFleet = useCallback((updatedFleet: KioskMachineItem[], modifiedKiosk?: KioskMachineItem) => {
-        setMachines(updatedFleet);
-        try {
-            localStorage.setItem(MACHINES_STORAGE_KEY, JSON.stringify(updatedFleet));
-            if (modifiedKiosk) {
-                const rawMatrix = localStorage.getItem(KIOSK_PER_UNIT_STOCK_KEY);
-                const perKioskMatrix: Record<string, Record<string, number>> = rawMatrix ? JSON.parse(rawMatrix) : {};
-                const kKey = modifiedKiosk.code.toLowerCase();
-                if (!perKioskMatrix[kKey]) perKioskMatrix[kKey] = {};
-                modifiedKiosk.slots.forEach((sl) => {
-                    perKioskMatrix[kKey][sl.fragranceName.trim().toLowerCase()] = Number(sl.remainingMl);
-                });
-                localStorage.setItem(KIOSK_PER_UNIT_STOCK_KEY, JSON.stringify(perKioskMatrix));
-            }
-            window.dispatchEvent(new Event("scentstation-sync"));
-        } catch {
-            // Safe fallback
-        }
-    }, []);
-
     const handleTogglePower = (target: KioskMachineItem) => {
         if (!canControlPowerOrOta) return;
-        const nextStatus: KioskMachineItem["status"] = target.status === "OFFLINE" ? "ONLINE" : "OFFLINE";
-        const updatedItem: KioskMachineItem = {
-            ...target,
-            status: nextStatus,
-            connectionStatus: nextStatus === "OFFLINE" ? "OFFLINE" : "ONLINE",
-            operatingStatus: nextStatus === "OFFLINE" ? "ERROR" : "ACTIVE",
-            activeSlots: computeDynamicActiveSlots(nextStatus, target.slots),
-            lastActivity: nextStatus === "ONLINE" ? "Live" : "Offline",
-        };
-        persistFleet(machines.map((m) => (m.id === target.id ? updatedItem : m)), updatedItem);
-        appendMachineAuditLog(`MACHINE_SET_${nextStatus}`, target.code, {});
-        showToast(
-            lang === "en"
-                ? `Command sent to ${target.code} (${nextStatus}).`
-                : `Đã gửi lệnh chuyển ${target.code} sang ${formatStatus(nextStatus)}.`
-        );
+        showToast(lang === "en" ? `Control API unavailable for ${target.code}.` : `API điều khiển nguồn chưa hỗ trợ cho ${target.code}.`);
     };
 
     const handleToggleMaintenance = (target: KioskMachineItem) => {
         if (!canToggleMaintenance) return;
-        const nextStatus: KioskMachineItem["status"] = target.status === "MAINTENANCE" ? "ONLINE" : "MAINTENANCE";
-        const updatedItem: KioskMachineItem = {
-            ...target,
-            status: nextStatus,
-            connectionStatus: "ONLINE",
-            operatingStatus: nextStatus === "MAINTENANCE" ? "MAINTENANCE" : "ACTIVE",
-            activeSlots: computeDynamicActiveSlots(nextStatus, target.slots),
-        };
-        persistFleet(machines.map((m) => (m.id === target.id ? updatedItem : m)), updatedItem);
-        appendMachineAuditLog("MACHINE_MAINTENANCE_TOGGLED", target.code, { nextStatus });
-        showToast(
-            lang === "en"
-                ? `Station ${target.code} is now ${nextStatus}.`
-                : `Trạm ${target.code} đã chuyển sang ${formatStatus(nextStatus)}.`
-        );
+        showToast(lang === "en" ? `Maintenance API unavailable for ${target.code}.` : `API bảo trì chưa hỗ trợ cho ${target.code}.`);
     };
 
-    const handleDiagnosticSpray = (target: KioskMachineItem, slotIdx: number) => {
+    const handleDiagnosticSpray = (target: KioskMachineItem, _slotIdx: number) => {
         if (!canDiagnosticSpray) return;
-        if (target.status !== "MAINTENANCE") {
-            showToast(
-                lang === "en"
-                    ? "Diagnostic spray requires Maintenance Mode first."
-                    : "Chỉ được xịt chẩn đoán khi máy đang ở chế độ Bảo trì."
-            );
-            return;
-        }
-        const sl = target.slots[slotIdx];
-        if (!sl || sl.remainingMl < 0.12) return;
-        const nextMl = Number(Math.max(0, sl.remainingMl - 0.12).toFixed(2));
-        const updatedSlots = target.slots.map((s, idx) => (idx === slotIdx ? { ...s, remainingMl: nextMl } : s));
-        const updatedItem: KioskMachineItem = { ...target, slots: updatedSlots };
-        persistFleet(machines.map((m) => (m.id === target.id ? updatedItem : m)), updatedItem);
-        appendMachineAuditLog("DIAGNOSTIC_SPRAY", target.code, { slot: sl.slotLabel, deltaMl: -0.12 });
-        showToast(
-            lang === "en"
-                ? `Diagnostic spray logged (-0.12ml, not counted as sale).`
-                : `Đã ghi nhận xịt chẩn đoán (-0.12ml, tách riêng khỏi doanh thu bán hàng).`
-        );
+        showToast(lang === "en" ? `Diagnostic spray API unavailable for ${target.code}.` : `API xịt chẩn đoán chưa hỗ trợ cho ${target.code}.`);
     };
 
-    const handleRefillSlot = (target: KioskMachineItem, slotIdx?: number) => {
+    const handleRefillSlot = (target: KioskMachineItem, _slotIdx?: number) => {
         if (!canRefillSlot) return;
-        const updatedSlots = target.slots.map((sl, idx) =>
-            typeof slotIdx === "number" && idx !== slotIdx ? sl : { ...sl, remainingMl: sl.capacityMl }
-        );
-        const updatedItem: KioskMachineItem = {
-            ...target,
-            slots: updatedSlots,
-            activeSlots: computeDynamicActiveSlots(target.status, updatedSlots),
-        };
-        persistFleet(machines.map((m) => (m.id === target.id ? updatedItem : m)), updatedItem);
-        appendMachineAuditLog("SLOT_REPLENISHED", target.code, { slotIdx: slotIdx ?? "ALL" });
-        showToast(lang === "en" ? "Cartridge replenished to 100%." : "Đã nạp đầy bình chứa lên 100%.");
+        showToast(lang === "en" ? `Refill API unavailable for ${target.code}.` : `API nạp bình chưa hỗ trợ cho ${target.code}.`);
     };
 
     const handleOtaSync = (target: KioskMachineItem) => {
         if (!canControlPowerOrOta) return;
-        showToast(
-            lang === "en"
-                ? `OTA config queued for ${target.code} (waiting device ACK).`
-                : `Đã gửi cấu hình OTA xuống ${target.code} (đang chờ máy xác nhận).`
-        );
+        showToast(lang === "en" ? `OTA sync API unavailable for ${target.code}.` : `API đồng bộ OTA chưa hỗ trợ cho ${target.code}.`);
     };
 
     const handleCreateMachineSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!canProvisionMachine) return;
-        setFormError("");
-        const cleanCode = newMachineCode.trim();
-        if (!cleanCode || !newMachineLocation.trim()) {
-            setFormError(lang === "en" ? "Code and location are required." : "Vui lòng nhập mã trạm và địa điểm.");
-            return;
-        }
-        if (machines.some((m) => m.code.toLowerCase() === cleanCode.toLowerCase())) {
-            setFormError(lang === "en" ? "Station code already exists." : "Mã trạm đã tồn tại.");
-            return;
-        }
-        const newKiosk: KioskMachineItem = {
-            ...INITIAL_FLEET_MACHINES[0],
-            id: cleanCode,
-            code: cleanCode,
-            serialNumber: newMachineSerial.trim() || `SN-2026-${Math.floor(8900 + Math.random() * 900)}`,
-            brand: newMachineBrand,
-            locationName: newMachineLocation.trim(),
-            address: newMachineAddress.trim(),
-            todaySprays: 0,
-            todayRevenue: 0,
-            lastActivity: "Live",
-        };
-        persistFleet([newKiosk, ...machines], newKiosk);
-        setIsAddMachineOpen(false);
-        showToast(lang === "en" ? `Provisioned ${cleanCode}.` : `Đã thêm trạm ${cleanCode}.`);
+        setFormError(lang === "en" ? "Machine provisioning API is not available." : "API thêm máy mới chưa khả dụng.");
     };
 
     const uniqueBrands = useMemo(() => {
         const s = new Set<string>();
-        machines.forEach((m) => { s.add(m.brand); m.slots.forEach((sl) => s.add(sl.brand)); });
+        machines.forEach((m) => {
+            if (m.brand) s.add(m.brand);
+            m.slots.forEach((sl) => { if (sl.brand) s.add(sl.brand); });
+        });
         return Array.from(s).sort();
     }, [machines]);
 
@@ -452,7 +305,12 @@ export default function MachinesPage() {
     const filteredMachines = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         return machines.filter((m) => {
-            const matchesSearch = !q || m.code.toLowerCase().includes(q) || m.locationName.toLowerCase().includes(q) || m.brand.toLowerCase().includes(q);
+            const matchesSearch =
+                !q ||
+                m.code.toLowerCase().includes(q) ||
+                m.serialNumber.toLowerCase().includes(q) ||
+                m.locationName.toLowerCase().includes(q) ||
+                m.brand.toLowerCase().includes(q);
             const matchesStatus = statusFilter === "ALL" || m.status === statusFilter;
             const matchesBrand = effectiveBrand === "ALL" || m.brand === effectiveBrand || m.slots.some((sl) => sl.brand === effectiveBrand);
             return matchesSearch && matchesStatus && matchesBrand;
@@ -483,6 +341,11 @@ export default function MachinesPage() {
                         </div>
 
                         <div className={styles.headerActionGroup}>
+                            <button type="button" onClick={() => void loadAndReconcileFleet()} className={styles.secondaryGoldBtn}>
+                                <RefreshCw size={14} color="#D4AF37" />
+                                <span>{lang === "en" ? "Refresh" : "Làm mới"}</span>
+                            </button>
+
                             <button type="button" onClick={handleToggleLanguage} className={styles.secondaryGoldBtn}>
                                 <Globe size={14} color="#D4AF37" />
                                 <span>{lang === "en" ? "EN" : "VI"}</span>
@@ -533,9 +396,9 @@ export default function MachinesPage() {
                 </div>
 
                 {machinesApiError && (
-                    <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem" }}>
-                        {lang === "en" ? "Unable to load machines:" : "Không tải được danh sách máy:"} {machinesApiError}
-                        <button type="button" onClick={loadAndReconcileFleet} className={styles.secondaryGoldBtn} style={{ marginLeft: "0.75rem" }}>
+                    <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem", background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", borderRadius: "10px", marginBottom: "0.85rem", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                        <span>{lang === "en" ? "Unable to load machines:" : "Không tải được danh sách máy:"} {machinesApiError}</span>
+                        <button type="button" onClick={() => void loadAndReconcileFleet()} className={styles.secondaryGoldBtn}>
                             <RefreshCw size={13} /> {lang === "en" ? "Retry" : "Thử lại"}
                         </button>
                     </div>
@@ -545,13 +408,6 @@ export default function MachinesPage() {
                         {lang === "en" ? "Loading machines…" : "Đang tải danh sách máy…"}
                     </p>
                 )}
-                {!isLoadingMachines && !machinesApiError && (
-                    <p style={{ color: "#94A3B8", padding: "0 0.75rem" }}>
-                        {lang === "en"
-                            ? "Machine data is read-only here. Slot counts, telemetry, address and machine controls are not provided by the current read API."
-                            : "Màn hình máy đang ở chế độ chỉ đọc. API hiện chưa cung cấp số khe, telemetry, địa chỉ và các thao tác điều khiển máy."}
-                    </p>
-                )}
 
                 {/* BỘ LỌC */}
                 <div className={styles.filterBar}>
@@ -559,7 +415,7 @@ export default function MachinesPage() {
                         <Search className={styles.searchIcon} />
                         <input
                             type="text"
-                            placeholder={lang === "en" ? "Search station code, location, brand..." : "Tìm mã trạm, địa điểm, thương hiệu..."}
+                            placeholder={lang === "en" ? "Search station code, serial, location, brand..." : "Tìm mã trạm, serial, địa điểm, thương hiệu..."}
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             className={styles.searchInput}
@@ -612,7 +468,7 @@ export default function MachinesPage() {
                     const numericZoom = Math.min(20, Math.max(6, Math.round(16 * mapZoom)));
                     const mapSrc = activeMapMachine?.coordinates
                         ? `https://maps.google.com/maps?q=${activeMapMachine.coordinates.lat},${activeMapMachine.coordinates.lng}&t=h&z=${numericZoom}&ie=UTF8&iwloc=&output=embed`
-                        : `https://maps.google.com/maps?q=${encodeURIComponent(activeMapMachine?.address || "Ho Chi Minh City")}&t=h&z=${numericZoom}&ie=UTF8&iwloc=&output=embed`;
+                        : `https://maps.google.com/maps?q=${encodeURIComponent(activeMapMachine?.locationName && activeMapMachine.locationName !== "—" ? activeMapMachine.locationName : "Ho Chi Minh City")}&t=h&z=${numericZoom}&ie=UTF8&iwloc=&output=embed`;
 
                     return (
                         <div className={styles.mapCanvasCard}>
@@ -632,7 +488,7 @@ export default function MachinesPage() {
                                                 <span style={{ fontSize: "0.72rem", color: m.status === "ONLINE" ? "#34D399" : m.status === "MAINTENANCE" ? "#FBBF24" : "#F87171" }}>{formatStatus(m.status)}</span>
                                             </div>
                                             <div style={{ fontSize: "0.76rem", color: "#CBD5E1" }}>{m.locationName}</div>
-                                            {!m.coordinates && <div style={{ fontSize: "0.7rem", color: "#FBBF24", marginTop: "2px" }}>{lang === "en" ? "Address fallback (no GPS)" : "Hiển thị theo địa chỉ (chưa có GPS)"}</div>}
+                                            {!m.coordinates && <div style={{ fontSize: "0.7rem", color: "#FBBF24", marginTop: "2px" }}>{lang === "en" ? "Address fallback (no GPS)" : "Hiển thị theo địa điểm (chưa có GPS)"}</div>}
                                         </div>
                                     ))}
                                 </div>
@@ -662,8 +518,10 @@ export default function MachinesPage() {
                             {filteredMachines.map((m) => (
                                 <tr key={m.id} onClick={() => setSelectedMachineId(m.id)} style={{ borderBottom: "1px solid rgba(255,255,255,0.06)", cursor: "pointer" }}>
                                     <td style={{ padding: "0.75rem", fontWeight: 700 }}>{m.code}<div style={{ fontSize: "0.74rem", color: "#D4AF37" }}>{m.brand}</div></td>
-                                    <td style={{ padding: "0.75rem" }}>{m.locationName}</td>
-                                    <td style={{ padding: "0.75rem", fontWeight: 700 }}>{m.activeSlots === null ? "—" : `${m.activeSlots}/${m.totalSlots}`}</td>
+                                    <td style={{ padding: "0.75rem" }}>{m.locationName}<div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{m.serialNumber}</div></td>
+                                    <td style={{ padding: "0.75rem", fontWeight: 700, color: m.activeSlots && m.activeSlots > 0 ? "#34D399" : "#94A3B8" }}>
+                                        {m.activeSlots === null ? "—" : `${m.activeSlots}/${m.totalSlots}`}
+                                    </td>
                                     <td style={{ padding: "0.75rem", fontSize: "0.8rem" }}>{m.firmwareVersion}</td>
                                     <td style={{ padding: "0.75rem" }}>{renderStatusBadge(m.status)}</td>
                                     <td style={{ padding: "0.75rem", textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
@@ -698,22 +556,26 @@ export default function MachinesPage() {
                                             <span className={styles.infoValue}>{machine.activeSlots === null ? "—" : `${machine.activeSlots}/${machine.totalSlots}`}</span>
                                         </div>
                                         <div className={styles.infoRow}>
-                                            <span className={styles.infoLabel}>{lang === "en" ? "Last Sync" : "Liên lạc cuối"}</span>
-                                            <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.78rem" }}><Clock size={12} color="#D4AF37" />{machine.lastActivity} • {machine.chamberTemp}</span>
+                                            <span className={styles.infoLabel}>{lang === "en" ? "Firmware / Brand" : "Firmware / Thương hiệu"}</span>
+                                            <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.78rem" }}><Clock size={12} color="#D4AF37" />{machine.firmwareVersion} • {machine.brand}</span>
                                         </div>
                                     </div>
 
-                                    <div className={styles.slotMiniGrid}>
-                                        {machine.slots.map((sl) => (
-                                            <div key={sl.slotLabel} className={styles.slotMiniCard}>
-                                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.7rem" }}>
-                                                    <strong style={{ color: "#D4AF37" }}>{sl.slotLabel}</strong>
-                                                    <strong style={{ color: sl.remainingMl <= 15 ? "#F87171" : "#34D399" }}>{sl.remainingMl}ml</strong>
+                                    {machine.slots.length > 0 && (
+                                        <div className={styles.slotMiniGrid}>
+                                            {machine.slots.slice(0, 4).map((sl) => (
+                                                <div key={sl.slotLabel} className={styles.slotMiniCard}>
+                                                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.7rem" }}>
+                                                        <strong style={{ color: "#D4AF37" }}>{sl.slotLabel}</strong>
+                                                        <strong style={{ color: sl.status === "ACTIVE" ? "#34D399" : "#94A3B8" }}>
+                                                            {sl.pricePerSpray ? `${sl.pricePerSpray.toLocaleString("vi-VN")}đ` : "—"}
+                                                        </strong>
+                                                    </div>
+                                                    <div style={{ fontSize: "0.78rem", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sl.fragranceName}</div>
                                                 </div>
-                                                <div style={{ fontSize: "0.78rem", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sl.fragranceName}</div>
-                                            </div>
-                                        ))}
-                                    </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
 
                                 <div className={styles.cardActionRow} onClick={(e) => e.stopPropagation()}>
@@ -743,7 +605,7 @@ export default function MachinesPage() {
                                         {renderStatusBadge(selectedMachine.status)}
                                     </div>
                                     <h2 style={{ margin: "0.15rem 0 0 0", fontSize: "1.2rem", fontWeight: 700 }}>{selectedMachine.locationName}</h2>
-                                    <div style={{ fontSize: "0.78rem", color: "#94A3B8" }}>{selectedMachine.address} • {selectedMachine.firmwareVersion}</div>
+                                    <div style={{ fontSize: "0.78rem", color: "#94A3B8" }}>{selectedMachine.serialNumber} • {selectedMachine.brand} • {selectedMachine.firmwareVersion}</div>
                                 </div>
                                 <div style={{ display: "flex", gap: "0.45rem" }}>
                                     <Link href={`/machines/${encodeURIComponent(selectedMachine.id)}`} className={styles.primaryGoldBtn}>
@@ -761,7 +623,9 @@ export default function MachinesPage() {
                                     <div key={sl.slotLabel} className={styles.slotMiniCard} style={{ padding: "0.8rem" }}>
                                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem" }}>
                                             <strong style={{ color: "#D4AF37" }}>{sl.slotLabel} • {sl.brand}</strong>
-                                            <strong style={{ color: sl.remainingMl <= 15 ? "#F87171" : "#34D399" }}>{sl.remainingMl}ml / {sl.capacityMl}ml</strong>
+                                            <strong style={{ color: sl.status === "ACTIVE" ? "#34D399" : "#F87171" }}>
+                                                {sl.pricePerSpray ? `${sl.pricePerSpray.toLocaleString("vi-VN")} VND` : "—"}
+                                            </strong>
                                         </div>
                                         <div style={{ fontWeight: 700, margin: "0.25rem 0 0.5rem 0" }}>{sl.fragranceName}</div>
                                         <div style={{ display: "flex", gap: "0.45rem" }}>
@@ -813,7 +677,7 @@ export default function MachinesPage() {
                 </div>
             )}
 
-            {/* MODAL THÊM TRẠM (CHỈ OM) */}
+            {/* MODAL THÊM TRẠM */}
             {isAddMachineOpen && canProvisionMachine && (
                 <div className={styles.modalOverlay} onClick={() => setIsAddMachineOpen(false)}>
                     <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>

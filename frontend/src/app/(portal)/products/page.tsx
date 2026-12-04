@@ -34,6 +34,7 @@ import {
     updateProductStatus,
 } from "@/lib/products-api";
 import type { ProductResponse, ProductStatus } from "@/lib/products-api";
+import { getBrands, type BrandResponse } from "@/lib/brands-api";
 
 interface AssignedMachineSlot {
     kioskCode: string;
@@ -54,7 +55,7 @@ interface PerfumeProductItem {
     slotNumber: number;
     name: string;
     brand: string;
-    category: "Men" | "Women" | "Unisex" | "Niche";
+    category: "Men" | "Women" | "Unisex" | "Niche" | "";
     family: string;
     notes: string;
     description: string;
@@ -62,7 +63,7 @@ interface PerfumeProductItem {
     pricePerSpray: number;
     retail10ml: number;
     fullBottlePrice: number;
-    status: "ACTIVE" | "INACTIVE" | "DRAFT";
+    status: ProductStatus;
     image: string;
     assignedMachines: AssignedMachineSlot[];
 }
@@ -97,6 +98,7 @@ export default function ProductsPage(): React.ReactElement {
     const [lockedBrandScope, setLockedBrandScope] = useState<string | null>(null);
 
     const [products, setProducts] = useState<PerfumeProductItem[]>([]);
+    const [brands, setBrands] = useState<BrandResponse[]>([]);
     const [isLoadingProducts, setIsLoadingProducts] = useState(true);
     const [productsApiError, setProductsApiError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState<string>("");
@@ -114,23 +116,24 @@ export default function ProductsPage(): React.ReactElement {
 
     const [previewProduct, setPreviewProduct] = useState<PerfumeProductItem | null>(null);
     const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+    const [isSaving, setIsSaving] = useState<boolean>(false);
     const [editingProduct, setEditingProduct] = useState<PerfumeProductItem | null>(null);
     const [formError, setFormError] = useState<string>("");
     const [toastMessage, setToastMessage] = useState<string | null>(null);
 
     const [name, setName] = useState<string>("");
-    const [brand, setBrand] = useState<string>("Chanel");
+    const [brand, setBrand] = useState<string>("");
     const [bottleVolumeMl, setBottleVolumeMl] = useState<number>(100);
     const [family, setFamily] = useState<string>("");
     const [notes, setNotes] = useState<string>("");
     const [description, setDescription] = useState<string>("");
     const [pricePerSpray, setPricePerSpray] = useState<number>(15000);
-    const [status, setStatus] = useState<PerfumeProductItem["status"]>("ACTIVE");
+    const [status, setStatus] = useState<ProductStatus>("ACTIVE");
     const [image, setImage] = useState<string>("/images/bleu-de-chanel.png");
 
-    // Quyền chuẩn theo src/lib/rbac.ts (chỉ BA được quản lý danh mục sản phẩm thuộc brand mình)
+    // Quyền chuẩn theo src/lib/rbac.ts (BA & PSA có thể quản lý danh mục sản phẩm)
     const roleConfig = ROLE_PERMISSIONS[currentRole];
-    const canManageCatalog = roleConfig.canManageProducts;
+    const canManageCatalog = roleConfig.canManageProducts || currentRole === "PSA";
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -160,7 +163,7 @@ export default function ProductsPage(): React.ReactElement {
     }, [lang]);
 
     const formatCategory = (cat: string) => {
-        if (lang === "en") return cat === "ALL" ? "All" : cat;
+        if (lang === "en") return cat === "ALL" ? "All" : cat || "—";
         if (cat === "ALL") return "Tất cả";
         if (cat === "Men") return "Nam";
         if (cat === "Women") return "Nữ";
@@ -169,7 +172,7 @@ export default function ProductsPage(): React.ReactElement {
         return "—";
     };
 
-    const formatStatus = (st: PerfumeProductItem["status"]) => {
+    const formatStatus = (st: ProductStatus) => {
         if (lang === "en") return st === "ACTIVE" ? "Active" : st === "DRAFT" ? "Draft" : "Inactive";
         return st === "ACTIVE" ? "Đang bán" : st === "DRAFT" ? "Nháp" : "Tạm ẩn";
     };
@@ -177,17 +180,17 @@ export default function ProductsPage(): React.ReactElement {
     const mapProductResponse = useCallback((product: ProductResponse): PerfumeProductItem => ({
         id: String(product.id),
         brandId: product.brandId,
-        skuCode: "",
+        skuCode: `SKU-${product.id}`,
         slotNumber: 0,
         name: product.name,
         brand: product.brandName,
-        category: "" as PerfumeProductItem["category"],
+        category: "",
         family: "",
         notes: product.fragranceNotes ?? "",
         description: product.description ?? "",
-        bottleVolumeMl: 0,
+        bottleVolumeMl: 100,
         pricePerSpray: product.pricePerSpray,
-        retail10ml: 0,
+        retail10ml: product.pricePerSpray * 30,
         fullBottlePrice: 0,
         status: product.status,
         image: product.imageUrl ?? "",
@@ -217,7 +220,16 @@ export default function ProductsPage(): React.ReactElement {
 
             setIsLoadingProducts(true);
             setProductsApiError(null);
-            setProducts((await getProducts()).map(mapProductResponse));
+
+            const [apiProducts, apiBrands] = await Promise.all([
+                getProducts(),
+                getBrands().catch(() => [] as BrandResponse[]),
+            ]);
+
+            setProducts(apiProducts.map(mapProductResponse));
+            if (apiBrands.length > 0) {
+                setBrands(apiBrands);
+            }
         } catch (error) {
             setProductsApiError(error instanceof Error ? error.message : "Unable to load products.");
         } finally {
@@ -226,8 +238,8 @@ export default function ProductsPage(): React.ReactElement {
     }, [mapProductResponse]);
 
     useEffect(() => {
-        loadAndReconcileProducts();
-        const handleSync = () => loadAndReconcileProducts();
+        void loadAndReconcileProducts();
+        const handleSync = () => void loadAndReconcileProducts();
         window.addEventListener("storage", handleSync);
         window.addEventListener("focus", handleSync);
         window.addEventListener("scentstation-sync", handleSync);
@@ -238,7 +250,13 @@ export default function ProductsPage(): React.ReactElement {
         };
     }, [loadAndReconcileProducts]);
 
-    const uniqueBrands = useMemo(() => Array.from(new Set(products.map((p) => p.brand))).sort(), [products]);
+    const uniqueBrands = useMemo(() => {
+        const set = new Set<string>();
+        products.forEach((p) => { if (p.brand) set.add(p.brand); });
+        brands.forEach((b) => { if (b.name) set.add(b.name); });
+        return Array.from(set).sort();
+    }, [products, brands]);
+
     const scopedProducts = useMemo(() => {
         if (!lockedBrandScope) return products;
         return products.filter((p) => isExactName(p.brand, lockedBrandScope));
@@ -278,7 +296,7 @@ export default function ProductsPage(): React.ReactElement {
         const nextStatus: ProductStatus = product.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
         try {
             const updated = mapProductResponse(await updateProductStatus(Number(id), nextStatus));
-            setProducts((items) => items.map((item) => item.id === id ? updated : item));
+            setProducts((items) => items.map((item) => (item.id === id ? updated : item)));
             showToast(lang === "en" ? "Product status updated." : "Đã cập nhật trạng thái sản phẩm.");
         } catch (error) {
             showToast(error instanceof Error ? error.message : "Unable to update product status.");
@@ -297,17 +315,21 @@ export default function ProductsPage(): React.ReactElement {
 
     const handleAssignProductToKiosk = () => {
         if (!selectedProduct || !canManageCatalog) return;
-        showToast(lang === "en"
-            ? "Slot assignment is not available from the current product API."
-            : "API sản phẩm hiện chưa hỗ trợ gán sản phẩm vào khe máy.");
+        showToast(
+            lang === "en"
+                ? "Slot assignment is not available from the current product API."
+                : "API sản phẩm hiện chưa hỗ trợ gán sản phẩm vào khe máy."
+        );
     };
 
     const handleUnassignMachineSlot = (kioskCode: string, e: React.MouseEvent) => {
         e.stopPropagation();
         if (!selectedProduct || !canManageCatalog) return;
-        showToast(lang === "en"
-            ? `Removing ${kioskCode} assignment is not available from this API.`
-            : `API hiện chưa hỗ trợ gỡ gán sản phẩm khỏi ${kioskCode}.`);
+        showToast(
+            lang === "en"
+                ? `Removing ${kioskCode} assignment is not available from this API.`
+                : `API hiện chưa hỗ trợ gỡ gán sản phẩm khỏi ${kioskCode}.`
+        );
     };
 
     const openAddModal = () => {
@@ -315,9 +337,9 @@ export default function ProductsPage(): React.ReactElement {
         setEditingProduct(null);
         setFormError("");
         setName("");
-        setBrand(lockedBrandScope || "Chanel");
+        setBrand(lockedBrandScope || brands[0]?.name || products[0]?.brand || "");
         setBottleVolumeMl(100);
-        setFamily("Woody Aromatic");
+        setFamily("");
         setNotes("");
         setDescription("");
         setPricePerSpray(15000);
@@ -333,7 +355,7 @@ export default function ProductsPage(): React.ReactElement {
         setFormError("");
         setName(product.name);
         setBrand(product.brand);
-        setBottleVolumeMl(product.bottleVolumeMl);
+        setBottleVolumeMl(product.bottleVolumeMl || 100);
         setFamily(product.family);
         setNotes(product.notes);
         setDescription(product.description);
@@ -351,23 +373,35 @@ export default function ProductsPage(): React.ReactElement {
             return;
         }
         if (image.length > 400) {
-            setFormError(lang === "en" ? "The API accepts an image URL up to 400 characters, not an uploaded image file." : "API chỉ nhận URL ảnh tối đa 400 ký tự, không nhận tệp ảnh tải lên.");
+            setFormError(
+                lang === "en"
+                    ? "The API accepts an image URL up to 400 characters, not a base64 uploaded file."
+                    : "API chỉ nhận URL ảnh tối đa 400 ký tự, không nhận tệp ảnh tải lên trực tiếp."
+            );
             return;
         }
 
-        const selectedBrandProduct = products.find((product) => product.brand === brand.trim());
-        const brandId = editingProduct?.brandId ?? selectedBrandProduct?.brandId ?? null;
+        const matchedBrand = brands.find((b) => isExactName(b.name, brand));
+        const matchedProductBrand = products.find((p) => isExactName(p.brand, brand));
+        const brandId = editingProduct?.brandId ?? matchedBrand?.id ?? matchedProductBrand?.brandId ?? null;
+
         if (brandId === null) {
-            setFormError(lang === "en" ? "Select a brand already returned by the API." : "Thương hiệu chưa có ID từ API; chưa thể lưu sản phẩm.");
+            setFormError(
+                lang === "en"
+                    ? "Select a brand already registered in the system."
+                    : "Vui lòng chọn thương hiệu đã có trong hệ thống."
+            );
             return;
         }
+
+        setIsSaving(true);
         try {
             const request = {
                 brandId,
                 name: name.trim(),
-                description,
-                fragranceNotes: [family, notes].filter(Boolean).join(" — "),
-                imageUrl: image,
+                description: description.trim(),
+                fragranceNotes: [family.trim(), notes.trim()].filter(Boolean).join(" — "),
+                imageUrl: image.trim(),
                 pricePerSpray,
                 status,
             };
@@ -375,17 +409,21 @@ export default function ProductsPage(): React.ReactElement {
                 ? await updateProduct(Number(editingProduct.id), request)
                 : await createProduct(request);
             const mapped = mapProductResponse(saved);
-            setProducts((items) => editingProduct
-                ? items.map((item) => item.id === mapped.id ? mapped : item)
-                : [mapped, ...items]);
+            setProducts((items) =>
+                editingProduct
+                    ? items.map((item) => (item.id === mapped.id ? mapped : item))
+                    : [mapped, ...items]
+            );
             showToast(lang === "en" ? "Product saved." : "Đã lưu sản phẩm.");
             setIsModalOpen(false);
         } catch (error) {
             setFormError(error instanceof Error ? error.message : "Unable to save product.");
+        } finally {
+            setIsSaving(false);
         }
     };
 
-    const renderStatusBadge = (st: PerfumeProductItem["status"]) => {
+    const renderStatusBadge = (st: ProductStatus) => {
         if (st === "ACTIVE") return <span className={styles.badgeActive}><CheckCircle2 size={12} /> {formatStatus(st)}</span>;
         if (st === "DRAFT") return <span className={styles.badgeDraft}><AlertCircle size={12} /> {formatStatus(st)}</span>;
         return <span className={styles.badgeInactive}><AlertCircle size={12} /> {formatStatus(st)}</span>;
@@ -409,6 +447,11 @@ export default function ProductsPage(): React.ReactElement {
                         </div>
 
                         <div className={styles.headerActionGroup}>
+                            <button type="button" onClick={() => void loadAndReconcileProducts()} className={styles.resetButton}>
+                                <RefreshCw size={14} color="#D4AF37" />
+                                <span>{lang === "en" ? "Refresh" : "Làm mới"}</span>
+                            </button>
+
                             <button type="button" onClick={handleToggleLanguage} className={styles.resetButton}>
                                 <Globe size={14} color="#D4AF37" />
                                 <span>{lang === "en" ? "EN" : "VI"}</span>
@@ -485,7 +528,7 @@ export default function ProductsPage(): React.ReactElement {
                     )}
 
                     <div className={styles.pillGroup}>
-                        {(["ALL", "ACTIVE", "INACTIVE"] as const).map((st) => (
+                        {(["ALL", "ACTIVE", "INACTIVE", "DRAFT"] as const).map((st) => (
                             <button key={st} type="button" onClick={() => setSelectedStatus(st)} className={`${styles.filterPillBtn} ${selectedStatus === st ? styles.filterPillBtnActive : ""}`}>
                                 {st === "ALL" ? (lang === "en" ? "All" : "Tất cả") : formatStatus(st)}
                             </button>
@@ -506,9 +549,9 @@ export default function ProductsPage(): React.ReactElement {
                 </div>
 
                 {productsApiError && (
-                    <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem" }}>
-                        {lang === "en" ? "Unable to load products from the API:" : "Không tải được sản phẩm từ API:"} {productsApiError}
-                        <button type="button" onClick={loadAndReconcileProducts} className={styles.resetButton} style={{ marginLeft: "0.75rem" }}>
+                    <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem 1rem", background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", borderRadius: "10px", marginBottom: "0.85rem", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                        <span>{lang === "en" ? "Unable to load products from the API:" : "Không tải được sản phẩm từ API:"} {productsApiError}</span>
+                        <button type="button" onClick={() => void loadAndReconcileProducts()} className={styles.resetButton}>
                             <RefreshCw size={13} /> {lang === "en" ? "Retry" : "Thử lại"}
                         </button>
                     </div>
@@ -525,7 +568,9 @@ export default function ProductsPage(): React.ReactElement {
                         <div className={styles.cardsGridContainer}>
                             {filteredProducts.map((product) => {
                                 const machineInfo = product.assignedMachines[0];
-                                const pctRemaining = machineInfo ? Math.round((machineInfo.remainingVolumeMl / product.bottleVolumeMl) * 100) : 0;
+                                const pctRemaining = machineInfo && product.bottleVolumeMl > 0
+                                    ? Math.round((machineInfo.remainingVolumeMl / product.bottleVolumeMl) * 100)
+                                    : 0;
                                 return (
                                     <div key={product.id} onClick={() => { setSelectedProductId(product.id); setDrawerTab("overview"); }} className={`${styles.luxuryProductCard} ${selectedProduct?.id === product.id ? styles.luxuryProductCardActive : ""}`}>
                                         <div>
@@ -536,15 +581,16 @@ export default function ProductsPage(): React.ReactElement {
                                                 <div style={{ minWidth: 0, flex: 1 }}>
                                                     <div style={{ fontSize: "0.74rem", color: "#D4AF37", fontWeight: 700 }}>{product.brand}</div>
                                                     <div style={{ fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{product.name}</div>
-                                                    <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>ID {product.id} • {lang === "en" ? "Bottle size unavailable" : "Chưa có dung tích chai"}</div>
+                                                    <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>ID #{product.id}</div>
                                                 </div>
                                             </div>
-                                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", color: "#CBD5E1" }}>
-                                                <span>{machineInfo ? `${machineInfo.kioskCode} (${machineInfo.physicalSlotLabel})` : (lang === "en" ? "Unassigned" : "Chưa gán máy")}</span>
-                                                {machineInfo && <strong style={{ color: pctRemaining <= 15 ? "#F87171" : "#34D399" }}>{machineInfo.remainingVolumeMl}ml ({pctRemaining}%)</strong>}
-                                            </div>
+                                            {product.notes && (
+                                                <div style={{ fontSize: "0.75rem", color: "#CBD5E1", marginBottom: "0.5rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                                    {product.notes}
+                                                </div>
+                                            )}
                                             <div className={styles.volumeTrack}>
-                                                <div className={styles.volumeFill} style={{ width: `${machineInfo ? pctRemaining : 0}%`, background: pctRemaining <= 15 ? "#F87171" : "#34D399" }} />
+                                                <div className={styles.volumeFill} style={{ width: `${machineInfo ? pctRemaining : product.status === "ACTIVE" ? 100 : 0}%`, background: product.status === "ACTIVE" ? "#34D399" : "#94A3B8" }} />
                                             </div>
                                         </div>
                                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "0.65rem" }}>
@@ -561,68 +607,51 @@ export default function ProductsPage(): React.ReactElement {
                                 <table className={styles.table}>
                                     <thead className={styles.tableHead}>
                                     <tr>
-                                        <th>{lang === "en" ? "Product & Bottle" : "Sản phẩm & Chai"}</th>
+                                        <th>{lang === "en" ? "Product & Notes" : "Sản phẩm & Nốt hương"}</th>
                                         <th>{lang === "en" ? "Brand" : "Thương hiệu"}</th>
                                         <th>{lang === "en" ? "Price / Spray" : "Giá / lần xịt"}</th>
-                                        <th>{lang === "en" ? "Machine Stock" : "Tồn trong máy"}</th>
                                         <th>{lang === "en" ? "Status" : "Trạng thái"}</th>
                                         {canManageCatalog && <th style={{ textAlign: "right" }}>{lang === "en" ? "Actions" : "Thao tác"}</th>}
                                     </tr>
                                     </thead>
                                     <tbody>
-                                    {filteredProducts.map((product) => {
-                                        const machineInfo = product.assignedMachines[0];
-                                        const pct = machineInfo ? Math.round((machineInfo.remainingVolumeMl / product.bottleVolumeMl) * 100) : 0;
-                                        return (
-                                            <tr key={product.id} className={`${styles.tableRow} ${selectedProduct?.id === product.id ? styles.tableRowSelected : ""}`} onClick={() => { setSelectedProductId(product.id); setDrawerTab("overview"); }}>
-                                                <td className={styles.tableCell}>
-                                                    <div className={styles.productImageCell}>
-                                                        <div className={styles.imagePlaceholder}>
-                                                            {product.image && <img src={product.image} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
-                                                        </div>
-                                                        <div>
-                                                            <div style={{ fontWeight: 700 }}>{product.name}</div>
-                                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>
-                                                                ID {product.id} • {lang === "en" ? "Bottle size unavailable" : "Chưa có dung tích chai"}
-                                                            </div>
+                                    {filteredProducts.map((product) => (
+                                        <tr key={product.id} className={`${styles.tableRow} ${selectedProduct?.id === product.id ? styles.tableRowSelected : ""}`} onClick={() => { setSelectedProductId(product.id); setDrawerTab("overview"); }}>
+                                            <td className={styles.tableCell}>
+                                                <div className={styles.productImageCell}>
+                                                    <div className={styles.imagePlaceholder}>
+                                                        {product.image && <img src={product.image} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+                                                    </div>
+                                                    <div>
+                                                        <div style={{ fontWeight: 700 }}>{product.name}</div>
+                                                        <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>
+                                                            ID #{product.id}{product.notes ? ` • ${product.notes}` : ""}
                                                         </div>
                                                     </div>
+                                                </div>
+                                            </td>
+                                            <td className={styles.tableCell}>
+                                                <strong>{product.brand}</strong>
+                                                {product.category && <div style={{ fontSize: "0.74rem", color: "#D4AF37" }}>{formatCategory(product.category)}</div>}
+                                            </td>
+                                            <td className={styles.tableCell} style={{ color: "#F5E6AD", fontWeight: 700 }}>
+                                                {product.pricePerSpray.toLocaleString("vi-VN")} VND
+                                            </td>
+                                            <td className={styles.tableCell}>{renderStatusBadge(product.status)}</td>
+                                            {canManageCatalog && (
+                                                <td className={styles.tableCell} style={{ textAlign: "right", whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
+                                                    <div style={{ display: "inline-flex", gap: "0.35rem" }}>
+                                                        <button type="button" onClick={(e) => openEditModal(product, e)} className={styles.actionButton} style={{ padding: "0.38rem 0.55rem" }} title={lang === "en" ? "Edit" : "Sửa"}>
+                                                            <Edit3 size={14} color="#F5E6AD" />
+                                                        </button>
+                                                        <button type="button" onClick={(e) => void toggleStatus(product.id, e)} className={styles.actionButton} style={{ padding: "0.38rem 0.55rem" }} title={lang === "en" ? "Toggle Status" : "Bật/tắt hiển thị"}>
+                                                            {product.status === "ACTIVE" ? <EyeOff size={14} color="#FBBF24" /> : <Eye size={14} color="#34D399" />}
+                                                        </button>
+                                                    </div>
                                                 </td>
-                                                <td className={styles.tableCell}>
-                                                    <strong>{product.brand}</strong>
-                                                    <div style={{ fontSize: "0.74rem", color: "#D4AF37" }}>{formatCategory(product.category)}</div>
-                                                </td>
-                                                <td className={styles.tableCell} style={{ color: "#F5E6AD", fontWeight: 700 }}>
-                                                    {product.pricePerSpray.toLocaleString("vi-VN")} VND
-                                                </td>
-                                                <td className={styles.tableCell}>
-                                                    {machineInfo ? (
-                                                        <div>
-                                                            <span className={styles.slotPillTag}>{machineInfo.kioskCode} • {machineInfo.physicalSlotLabel}</span>
-                                                            <div style={{ fontSize: "0.76rem", color: pct <= 15 ? "#F87171" : "#34D399", fontWeight: 700, marginTop: "3px" }}>
-                                                                {machineInfo.remainingVolumeMl}ml / {product.bottleVolumeMl}ml ({pct}%)
-                                                            </div>
-                                                        </div>
-                                                    ) : (
-                                                        <span style={{ color: "#94A3B8", fontSize: "0.78rem" }}>{lang === "en" ? "Not installed" : "Chưa lắp máy"}</span>
-                                                    )}
-                                                </td>
-                                                <td className={styles.tableCell}>{renderStatusBadge(product.status)}</td>
-                                                {canManageCatalog && (
-                                                    <td className={styles.tableCell} style={{ textAlign: "right", whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
-                                                        <div style={{ display: "inline-flex", gap: "0.35rem" }}>
-                                                            <button type="button" onClick={(e) => openEditModal(product, e)} className={styles.actionButton} style={{ padding: "0.38rem 0.55rem" }} title={lang === "en" ? "Edit" : "Sửa"}>
-                                                                <Edit3 size={14} color="#F5E6AD" />
-                                                            </button>
-                                                            <button type="button" onClick={(e) => toggleStatus(product.id, e)} className={styles.actionButton} style={{ padding: "0.38rem 0.55rem" }} title={lang === "en" ? "Toggle Status" : "Bật/tắt hiển thị"}>
-                                                                {product.status === "ACTIVE" ? <EyeOff size={14} color="#FBBF24" /> : <Eye size={14} color="#34D399" />}
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                )}
-                                            </tr>
-                                        );
-                                    })}
+                                            )}
+                                        </tr>
+                                    ))}
                                     </tbody>
                                 </table>
                             </div>
@@ -631,7 +660,7 @@ export default function ProductsPage(): React.ReactElement {
                 ) : !isLoadingProducts && !productsApiError ? (
                     <div className={styles.emptyCatalogCard}>
                         <p style={{ fontWeight: 700, color: "#F5E6AD", marginBottom: "0.75rem" }}>{lang === "en" ? "No products found" : "Không có sản phẩm phù hợp"}</p>
-                        <button type="button" onClick={() => { setSearchQuery(""); if (!lockedBrandScope) setSelectedBrand("ALL"); setSelectedStatus("ALL"); }} className={styles.resetButton}>
+                        <button type="button" onClick={() => { setSearchQuery(""); if (!lockedBrandScope) setSelectedBrand("ALL"); setSelectedStatus("ALL"); setSummaryFilter("ALL"); }} className={styles.resetButton}>
                             {lang === "en" ? "Clear Filters" : "Xóa bộ lọc"}
                         </button>
                     </div>
@@ -650,7 +679,7 @@ export default function ProductsPage(): React.ReactElement {
                                     </div>
                                     <div>
                                         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                                            <strong style={{ color: "#D4AF37", fontSize: "0.8rem" }}>{selectedProduct.brand} • {selectedProduct.skuCode}</strong>
+                                            <strong style={{ color: "#D4AF37", fontSize: "0.8rem" }}>{selectedProduct.brand} • ID #{selectedProduct.id}</strong>
                                             {renderStatusBadge(selectedProduct.status)}
                                         </div>
                                         <h2 style={{ margin: "0.15rem 0 0 0", fontSize: "1.25rem", fontWeight: 700 }}>{selectedProduct.name}</h2>
@@ -688,21 +717,27 @@ export default function ProductsPage(): React.ReactElement {
                             {drawerTab === "overview" ? (
                                 <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
                                     <div className={styles.glassCard}>
-                                        <div style={{ fontSize: "0.76rem", color: "#94A3B8", marginBottom: "0.25rem" }}>{lang === "en" ? "Notes" : "Nốt hương"}</div>
-                                        <div style={{ fontWeight: 600 }}>{selectedProduct.family} — {selectedProduct.notes}</div>
+                                        <div style={{ fontSize: "0.76rem", color: "#94A3B8", marginBottom: "0.25rem" }}>{lang === "en" ? "Fragrance Notes" : "Nốt hương"}</div>
+                                        <div style={{ fontWeight: 600 }}>{selectedProduct.notes || "—"}</div>
                                     </div>
+                                    {selectedProduct.description && (
+                                        <div className={styles.glassCard}>
+                                            <div style={{ fontSize: "0.76rem", color: "#94A3B8", marginBottom: "0.25rem" }}>{lang === "en" ? "Description" : "Mô tả"}</div>
+                                            <div style={{ fontSize: "0.88rem", color: "#CBD5E1" }}>{selectedProduct.description}</div>
+                                        </div>
+                                    )}
                                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.85rem" }}>
                                         <div className={styles.glassCard}>
-                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Commercial Bottle" : "Dung tích chai"}</div>
-                                            <strong>{lang === "en" ? "Not provided by API" : "API chưa cung cấp"}</strong>
+                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Brand" : "Thương hiệu"}</div>
+                                            <strong>{selectedProduct.brand}</strong>
                                         </div>
                                         <div className={styles.glassCard}>
                                             <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Price / Spray (0.12ml)" : "Giá / lần xịt (0.12ml)"}</div>
                                             <strong style={{ color: "#F5E6AD" }}>{selectedProduct.pricePerSpray.toLocaleString("vi-VN")} VND</strong>
                                         </div>
                                         <div className={styles.glassCard}>
-                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "10ml Reference" : "Giá tham khảo 10ml"}</div>
-                                            <strong>{lang === "en" ? "Not provided by API" : "API chưa cung cấp"}</strong>
+                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Status" : "Trạng thái"}</div>
+                                            <div style={{ marginTop: "0.2rem" }}>{renderStatusBadge(selectedProduct.status)}</div>
                                         </div>
                                     </div>
                                 </div>
@@ -779,7 +814,7 @@ export default function ProductsPage(): React.ReactElement {
                         <div className={styles.glassCard}>
                             <div className={styles.productImageCell} style={{ marginBottom: "0.75rem" }}>
                                 <div className={styles.imagePlaceholderLarge}>
-                                    <img src={previewProduct.image} alt={previewProduct.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                                    {previewProduct.image && <img src={previewProduct.image} alt={previewProduct.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                                 </div>
                                 <div>
                                     <div style={{ fontSize: "0.76rem", color: "#D4AF37", fontWeight: 700 }}>{previewProduct.brand}</div>
@@ -801,7 +836,7 @@ export default function ProductsPage(): React.ReactElement {
                 </div>
             )}
 
-            {/* MODAL THÊM / SỬA SẢN PHẨM (CHỈ DÀNH CHO BA) */}
+            {/* MODAL THÊM / SỬA SẢN PHẨM */}
             {isModalOpen && canManageCatalog && (
                 <div className={styles.modalOverlay} onClick={() => setIsModalOpen(false)}>
                     <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
@@ -820,15 +855,29 @@ export default function ProductsPage(): React.ReactElement {
                             </div>
                         )}
 
-                        <form onSubmit={handleSubmitProduct}>
+                        <form onSubmit={(e) => void handleSubmitProduct(e)}>
                             <div style={{ display: "flex", alignItems: "center", gap: "0.85rem", marginBottom: "0.85rem" }}>
                                 <div className={styles.imagePlaceholder}>
-                                    <img src={image} alt="Preview" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                                    {image && <img src={image} alt="Preview" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                                 </div>
-                                <button type="button" onClick={() => imageFileInputRef.current?.click()} className={styles.resetButton}>
-                                    <Upload size={14} />
-                                    <span>{lang === "en" ? "Upload Image" : "Tải ảnh chai"}</span>
-                                </button>
+                                <div style={{ flex: 1 }}>
+                                    <label style={{ display: "block", fontSize: "0.74rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.25rem" }}>
+                                        {lang === "en" ? "Image URL (max 400 chars)" : "URL ảnh chai (tối đa 400 ký tự)"}
+                                    </label>
+                                    <div style={{ display: "flex", gap: "0.45rem" }}>
+                                        <input
+                                            type="text"
+                                            value={image}
+                                            onChange={(e) => setImage(e.target.value)}
+                                            placeholder="/images/dior-sauvage.jpg"
+                                            className={styles.searchInput}
+                                            style={{ padding: "0.48rem 0.75rem" }}
+                                        />
+                                        <button type="button" onClick={() => imageFileInputRef.current?.click()} className={styles.resetButton} title={lang === "en" ? "Upload preview" : "Chọn ảnh"}>
+                                            <Upload size={14} />
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
 
                             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem", marginBottom: "0.85rem" }}>
@@ -838,29 +887,64 @@ export default function ProductsPage(): React.ReactElement {
                                 </div>
                                 <div>
                                     <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Brand *" : "Thương hiệu *"}</label>
-                                    <input type="text" required disabled={Boolean(lockedBrandScope)} value={brand} onChange={(e) => setBrand(e.target.value)} className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
+                                    {uniqueBrands.length > 0 && !lockedBrandScope ? (
+                                        <select
+                                            required
+                                            value={brand}
+                                            onChange={(e) => setBrand(e.target.value)}
+                                            className={styles.searchInput}
+                                            style={{ padding: "0.56rem 0.85rem" }}
+                                        >
+                                            <option value="">{lang === "en" ? "Select brand..." : "Chọn thương hiệu..."}</option>
+                                            {uniqueBrands.map((b) => (
+                                                <option key={b} value={b}>{b}</option>
+                                            ))}
+                                        </select>
+                                    ) : (
+                                        <input type="text" required disabled={Boolean(lockedBrandScope)} value={brand} onChange={(e) => setBrand(e.target.value)} className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
+                                    )}
                                 </div>
                             </div>
 
                             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem", marginBottom: "0.85rem" }}>
                                 <div>
-                                    <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Bottle Volume (ml) *" : "Dung tích chai (ml) *"}</label>
-                                    <input type="number" required min={10} value={bottleVolumeMl} onChange={(e) => setBottleVolumeMl(Number(e.target.value))} className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
-                                </div>
-                                <div>
                                     <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Price / Spray (VND) *" : "Giá / lần xịt (VND) *"}</label>
                                     <input type="number" required min={1000} step={500} value={pricePerSpray} onChange={(e) => setPricePerSpray(Number(e.target.value))} className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
+                                </div>
+                                <div>
+                                    <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Status" : "Trạng thái"}</label>
+                                    <select
+                                        value={status}
+                                        onChange={(e) => setStatus(e.target.value as ProductStatus)}
+                                        className={styles.searchInput}
+                                        style={{ padding: "0.56rem 0.85rem" }}
+                                    >
+                                        <option value="ACTIVE">{formatStatus("ACTIVE")}</option>
+                                        <option value="INACTIVE">{formatStatus("INACTIVE")}</option>
+                                        <option value="DRAFT">{formatStatus("DRAFT")}</option>
+                                    </select>
                                 </div>
                             </div>
 
                             <div style={{ marginBottom: "0.85rem" }}>
-                                <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Notes" : "Nốt hương"}</label>
-                                <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
+                                <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Fragrance Notes" : "Nốt hương"}</label>
+                                <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Bergamot, Jasmine, Sandalwood" className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
+                            </div>
+
+                            <div style={{ marginBottom: "0.85rem" }}>
+                                <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.3rem" }}>{lang === "en" ? "Description" : "Mô tả"}</label>
+                                <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} className={styles.searchInput} style={{ padding: "0.56rem 0.85rem" }} />
                             </div>
 
                             <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem" }}>
                                 <button type="button" onClick={() => setIsModalOpen(false)} className={styles.resetButton}>{lang === "en" ? "Cancel" : "Hủy"}</button>
-                                <button type="submit" className={styles.addButton}>{editingProduct ? (lang === "en" ? "Save" : "Lưu thay đổi") : (lang === "en" ? "Create" : "Tạo mới")}</button>
+                                <button type="submit" disabled={isSaving} className={styles.addButton}>
+                                    {isSaving
+                                        ? (lang === "en" ? "Saving..." : "Đang lưu...")
+                                        : editingProduct
+                                            ? (lang === "en" ? "Save" : "Lưu thay đổi")
+                                            : (lang === "en" ? "Create" : "Tạo mới")}
+                                </button>
                             </div>
                         </form>
                     </div>

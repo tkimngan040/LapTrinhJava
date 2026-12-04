@@ -1,7 +1,7 @@
 // noinspection SpellCheckingInspection
 "use client";
 
-import { login as loginWithApi } from "@/lib/auth-api";
+import { login as loginWithApi, logout as logoutWithApi } from "@/lib/auth-api";
 import React, { useState, useEffect, useRef, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -466,7 +466,7 @@ export default function LoginPage() {
         [appendSecurityAuditLog, language, resolvePermittedDestination, router]
     );
 
-    const handleSignOutCurrentSession = useCallback(() => {
+    const handleSignOutCurrentSession = useCallback(async () => {
         if (existingSessionUser) {
             appendSecurityAuditLog({
                 actor: existingSessionUser.fullName,
@@ -478,11 +478,10 @@ export default function LoginPage() {
                 details: { source: "Login Page" },
             });
         }
-        sessionStorage.removeItem("scentstation-token");
-        sessionStorage.removeItem("scentstation-user");
-        sessionStorage.removeItem("scentstation-demo-user");
+        await logoutWithApi();
         localStorage.removeItem("scentstation-token");
         localStorage.removeItem("scentstation-user");
+        localStorage.removeItem("scentstation-remember");
         setExistingSessionUser(null);
         setAuthSuccess(
             language === "en" ? "Signed out of previous session." : "Đã đăng xuất khỏi phiên trước."
@@ -614,7 +613,7 @@ export default function LoginPage() {
         setLoading(true);
         try {
             const result = await loginWithApi(cleanEmail, password);
-            const roleCode = result.user.roles[0] ?? "VW";
+            const roleCode = (result.user.roles[0] ?? "VW") as AuthenticatedRoleCode;
             const portalUser = {
                 ...result.user,
                 name: result.user.fullName,
@@ -658,7 +657,17 @@ export default function LoginPage() {
                 IS: "/inventory",
                 VW: "/dashboard",
             };
-            router.push(defaultRouteByRole[roleCode] ?? "/dashboard");
+            const redir = requestedRedirectRef.current;
+            let destination = defaultRouteByRole[roleCode] ?? "/dashboard";
+            if (redir && redir.startsWith("/")) {
+                const [pathWithoutQuery] = redir.split("?");
+                const baseRoute = "/" + pathWithoutQuery.split("/").filter(Boolean)[0];
+                const allowedRoles = ROLE_ACCESS_MAP[baseRoute];
+                if (!allowedRoles || allowedRoles.includes(roleCode)) {
+                    destination = redir;
+                }
+            }
+            router.push(destination);
         } catch (error) {
             setAuthError(
                 error instanceof Error ? error.message : t.errGenericCredentials

@@ -40,6 +40,9 @@ export const ROLE_PERMISSIONS: Record<InternalRole, RolePermissionConfig> = {
         allowedRoutes: [
             "/dashboard",
             "/brands",
+            "/machines",
+            "/transactions",
+            "/inventory",
             "/users",
             "/reports",
             "/profile",
@@ -78,7 +81,6 @@ export const ROLE_PERMISSIONS: Record<InternalRole, RolePermissionConfig> = {
             "/brands",
             "/products",
             "/transactions",
-            "/maintenance",
             "/users",
             "/reports",
             "/profile",

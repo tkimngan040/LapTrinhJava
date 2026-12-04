@@ -1,4 +1,4 @@
-// noinspection SpellCheckingInspection
+﻿// noinspection SpellCheckingInspection
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
@@ -17,6 +17,7 @@ import {
     ShieldAlert,
     X,
     ArrowUpRight,
+    MapPin,
     Sparkles,
     Radio,
     Check,
@@ -26,6 +27,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Globe,
+    UserPlus,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { InternalRole, ROLE_PERMISSIONS, normalizeRole } from "@/lib/rbac";
@@ -37,6 +39,9 @@ import {
     reopenAlert,
     resolveAlert,
 } from "@/lib/alerts-api";
+import { getMachines, MachineResponse } from "@/lib/machines-api";
+import { createTicket, MaintenanceCategory, TicketPriority } from "@/lib/maintenance-api";
+import { getCurrentUser } from "@/lib/auth-api";
 
 type AlertSeverity = "CRITICAL" | "WARNING" | "INFO";
 type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "ASSIGNED" | "RESOLVED";
@@ -58,9 +63,13 @@ interface AlertHistoryRecord {
 
 interface AlertItem {
     id: string;
+    numericId: number;
     timestamp: string;
     dateStr?: string;
-    machineId: string;
+    machineId: number;
+    machineLabel: string;
+    machineLocation: string;
+    brandName: string;
     slotId: number | null;
     category: AlertCategory;
     alertType: string;
@@ -71,6 +80,7 @@ interface AlertItem {
     thresholdMl: number | null;
     createdAtDisplay: string;
     underlyingIssuePersists: boolean;
+    assignedTo: number | null;
     activeTicketId?: string;
     history: AlertHistoryRecord[];
 }
@@ -93,16 +103,18 @@ function formatFullDisplayDate(ymd: string): string {
     return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : ymd;
 }
 
-function toAlertItem(alert: AlertResponse): AlertItem {
+function toAlertItem(alert: AlertResponse, machineMap: Map<number, MachineResponse>): AlertItem {
     const createdAt = new Date(alert.createdAt);
     const timestamp = Number.isNaN(createdAt.getTime())
         ? alert.createdAt
         : createdAt.toLocaleString();
+    const machine = machineMap.get(alert.machineId);
+
     const history: AlertHistoryRecord[] = [
         {
             id: `created-${alert.id}`,
             timestamp,
-            actor: "Alert record",
+            actor: "Alert Engine",
             note: alert.message,
         },
     ];
@@ -128,21 +140,26 @@ function toAlertItem(alert: AlertResponse): AlertItem {
             id: `reopened-${alert.id}`,
             timestamp: new Date(alert.reopenedAt).toLocaleString(),
             actor: alert.reopenedBy ? `User #${alert.reopenedBy}` : "User",
-            note: "Alert reopened.",
+            note: `Alert reopened (${alert.reopenCount}x).`,
         });
     }
 
     return {
-        id: String(alert.id),
+        id: `ALT-${alert.id}`,
+        numericId: alert.id,
         timestamp,
         dateStr: Number.isNaN(createdAt.getTime()) ? undefined : toLocalYmd(createdAt),
-        machineId: String(alert.machineId),
+        machineId: alert.machineId,
+        machineLabel: machine?.deviceIdentity || machine?.serialNumber || `Machine #${alert.machineId}`,
+        machineLocation: machine?.locationName || "—",
+        brandName: machine?.brandName || "—",
         slotId: alert.slotId,
-        category: alert.alertType === "LOW_STOCK"
-            ? "INVENTORY"
-            : ["OFFLINE", "DOOR_OPEN", "LEAK", "DISPENSE_FAILED"].includes(alert.alertType)
-                ? "MACHINE"
-                : "SYSTEM",
+        category:
+            alert.alertType === "LOW_STOCK"
+                ? "INVENTORY"
+                : ["OFFLINE", "DOOR_OPEN", "LEAK", "DISPENSE_FAILED"].includes(alert.alertType)
+                    ? "MACHINE"
+                    : "SYSTEM",
         alertType: alert.alertType,
         description: alert.message,
         severity: alert.severity,
@@ -151,11 +168,11 @@ function toAlertItem(alert: AlertResponse): AlertItem {
         thresholdMl: alert.thresholdMl,
         createdAtDisplay: timestamp,
         underlyingIssuePersists: alert.conditionActive,
+        assignedTo: alert.assignedTo,
         activeTicketId: alert.maintenanceTicketId ? String(alert.maintenanceTicketId) : undefined,
         history,
     };
 }
-
 
 const LANGUAGE_STORAGE_KEY = "scentstation_preferred_lang_v1";
 
@@ -169,10 +186,12 @@ export default function AlertsNotificationsPage(): React.ReactElement {
     const [isRoleLoading, setIsRoleLoading] = useState(true);
     const [lockedTenantBrand, setLockedTenantBrand] = useState<string | null>(null);
 
-    const [alerts, setAlerts] = useState<AlertItem[]>([]);
+    const [rawAlerts, setRawAlerts] = useState<AlertResponse[]>([]);
+    const [machines, setMachines] = useState<MachineResponse[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [busyAlertId, setBusyAlertId] = useState<string | null>(null);
+
     const [selectedCategory, setSelectedCategory] = useState<"ALL" | AlertCategory>("ALL");
     const [selectedSeverity, setSelectedSeverity] = useState<"ALL" | AlertSeverity>("ALL");
     const [selectedStatus, setSelectedStatus] = useState<"ALL" | AlertStatus>("ALL");
@@ -186,7 +205,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
     const [selectingEdge, setSelectingEdge] = useState<"START" | "END">("START");
 
     const [openDropdown, setOpenDropdown] = useState<
-        "CALENDAR" | "SEVERITY" | "STATUS" | null
+        "CALENDAR" | "SEVERITY" | "STATUS" | "TICKET_PRIORITY" | null
     >(null);
 
     const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
@@ -195,10 +214,28 @@ export default function AlertsNotificationsPage(): React.ReactElement {
     const [actionFeedback, setActionFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+    // Create maintenance ticket modal
+    const [isTicketModalOpen, setIsTicketModalOpen] = useState<boolean>(false);
+    const [ticketPriority, setTicketPriority] = useState<TicketPriority>("HIGH");
+    const [ticketAssigneeId, setTicketAssigneeId] = useState<string>("");
+    const [ticketNotes, setTicketNotes] = useState<string>("");
+    const [creatingTicket, setCreatingTicket] = useState<boolean>(false);
+
     const roleConfig = ROLE_PERMISSIONS[currentRole];
     const canAcknowledgeAlert = !isRoleLoading && ["PSA", "BA", "OM", "TE", "IS"].includes(currentRole);
     const canAssignAlert = !isRoleLoading && ["PSA", "BA", "OM"].includes(currentRole);
     const canResolveAlert = !isRoleLoading && ["PSA", "BA", "OM", "TE"].includes(currentRole);
+    const canDispatchTicket = !isRoleLoading && ["PSA", "BA", "OM"].includes(currentRole);
+
+    const machineMap = useMemo(
+        () => new Map(machines.map((m) => [m.id, m])),
+        [machines],
+    );
+
+    const alerts = useMemo(
+        () => rawAlerts.map((a) => toAlertItem(a, machineMap)),
+        [rawAlerts, machineMap],
+    );
 
     const showToast = useCallback((msg: string) => {
         setToastMessage(msg);
@@ -325,8 +362,12 @@ export default function AlertsNotificationsPage(): React.ReactElement {
         setIsLoading(true);
         setLoadError(null);
         try {
-            const response = await getAlerts(false);
-            setAlerts(response.map(toAlertItem));
+            const [alertsRes, machinesRes] = await Promise.all([
+                getAlerts(false),
+                getMachines().catch(() => [] as MachineResponse[]),
+            ]);
+            setRawAlerts(alertsRes);
+            if (machinesRes.length > 0) setMachines(machinesRes);
         } catch (error) {
             setLoadError(error instanceof Error ? error.message : "Could not load alerts.");
         } finally {
@@ -338,28 +379,32 @@ export default function AlertsNotificationsPage(): React.ReactElement {
         try {
             const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);
             if (savedLang === "vi" || savedLang === "en") setLang(savedLang);
-        } catch (error) {
-            console.error("Could not read the saved language preference.", error);
+        } catch {
+            // Safe fallback
         }
 
-        let rawUser: string | null = null;
-        try {
-            rawUser = sessionStorage.getItem("scentstation-user") || localStorage.getItem("scentstation-user");
-        } catch (error) {
-            console.error("Could not read the signed-in user from browser storage.", error);
-        }
-        if (rawUser) {
+        const initRole = async () => {
             try {
-                const parsedUser = JSON.parse(rawUser);
-                const resolvedRole = normalizeRole(parsedUser.roleCode || parsedUser.role || parsedUser.roles?.[0]);
+                const rawUser = sessionStorage.getItem("scentstation-user") || localStorage.getItem("scentstation-user");
+                if (rawUser) {
+                    const parsedUser = JSON.parse(rawUser);
+                    const resolvedRole = normalizeRole(parsedUser.roleCode || parsedUser.role || parsedUser.roles?.[0]);
+                    setCurrentRole(resolvedRole);
+                    setLockedTenantBrand(resolvedRole === "BA" ? parsedUser.brandScope || parsedUser.brand || null : null);
+                    setIsRoleLoading(false);
+                    return;
+                }
+                const me = await getCurrentUser();
+                const resolvedRole = normalizeRole(me.roles?.[0]);
                 setCurrentRole(resolvedRole);
-                setLockedTenantBrand(resolvedRole === "BA" ? parsedUser.brandScope || parsedUser.brand || null : null);
+            } catch {
+                // Keep default
+            } finally {
                 setIsRoleLoading(false);
-            } catch (error) {
-                console.error("Could not read the signed-in user for the alerts page.", error);
             }
-        }
+        };
 
+        void initRole();
         void refreshAlerts();
         const handleFocus = () => void refreshAlerts();
         window.addEventListener("focus", handleFocus);
@@ -367,20 +412,20 @@ export default function AlertsNotificationsPage(): React.ReactElement {
     }, [refreshAlerts]);
 
     const updateAlert = useCallback((response: AlertResponse) => {
-        const updated = toAlertItem(response);
-        setAlerts((current) => current.map((alert) => alert.id === updated.id ? updated : alert));
+        setRawAlerts((current) => current.map((a) => (a.id === response.id ? response : a)));
     }, []);
 
     const contextFilteredAlerts = useMemo(() => {
         const q = searchQuery.toLowerCase().trim();
         return alerts.filter((a) => {
-            const dStr = a.dateStr || (a.timestamp.includes(" ") ? a.timestamp.split(" ")[0] : todayYmd);
+            const dStr = a.dateStr || todayYmd;
             const matchesDate = dStr >= startDate && dStr <= endDate;
             const matchesStatus = selectedStatus === "ALL" || a.status === selectedStatus;
             const matchesSearch =
                 !q ||
                 a.id.toLowerCase().includes(q) ||
-                a.machineId.toLowerCase().includes(q) ||
+                a.machineLabel.toLowerCase().includes(q) ||
+                a.brandName.toLowerCase().includes(q) ||
                 a.alertType.toLowerCase().includes(q) ||
                 a.description.toLowerCase().includes(q);
             return matchesDate && matchesStatus && matchesSearch;
@@ -433,7 +478,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
         } catch (error) {
             setActionFeedback({
                 type: "error",
-                text: error instanceof Error ? error.message : "The alert action failed.",
+                text: error instanceof Error ? error.message : "Thao tác thất bại.",
             });
         } finally {
             setBusyAlertId(null);
@@ -443,23 +488,29 @@ export default function AlertsNotificationsPage(): React.ReactElement {
     const handleAcknowledge = (alert: AlertItem) => {
         void performAlertAction(
             alert,
-            () => acknowledgeAlert(Number(alert.id)),
+            () => acknowledgeAlert(alert.numericId),
             lang === "en" ? "Alert acknowledged." : "Đã xác nhận tiếp nhận cảnh báo.",
         );
     };
 
     const handleAssign = (alert: AlertItem) => {
-        const input = window.prompt(lang === "en" ? "Enter the assignee's numeric user ID:" : "Nhập ID số của nhân viên được giao:");
+        const input = window.prompt(
+            lang === "en" ? "Enter the assignee's numeric user ID:" : "Nhập ID số của nhân viên được giao:",
+            alert.assignedTo ? String(alert.assignedTo) : "",
+        );
         if (input === null) return;
         const assigneeId = Number(input.trim());
         if (!Number.isSafeInteger(assigneeId) || assigneeId <= 0) {
             setSelectedAlertId(alert.id);
-            setActionFeedback({ type: "error", text: lang === "en" ? "Enter a valid positive user ID." : "ID nhân viên phải là số nguyên dương." });
+            setActionFeedback({
+                type: "error",
+                text: lang === "en" ? "Enter a valid positive user ID." : "ID nhân viên phải là số nguyên dương.",
+            });
             return;
         }
         void performAlertAction(
             alert,
-            () => assignAlert(Number(alert.id), assigneeId),
+            () => assignAlert(alert.numericId, assigneeId),
             lang === "en" ? "Alert assigned." : "Đã phân công cảnh báo.",
         );
     };
@@ -469,13 +520,16 @@ export default function AlertsNotificationsPage(): React.ReactElement {
         if (reason === null) return;
         if (!reason.trim()) {
             setSelectedAlertId(alert.id);
-            setActionFeedback({ type: "error", text: lang === "en" ? "A resolution reason is required." : "Cần nhập lý do xử lý." });
+            setActionFeedback({
+                type: "error",
+                text: lang === "en" ? "A resolution reason is required." : "Cần nhập lý do xử lý.",
+            });
             return;
         }
         void performAlertAction(
             alert,
-            () => resolveAlert(Number(alert.id), reason.trim()),
-            lang === "en" ? "Alert resolved." : "Đã xử lý cảnh báo.",
+            () => resolveAlert(alert.numericId, reason.trim()),
+            lang === "en" ? "Alert resolved." : "Đã đóng cảnh báo.",
         );
     };
 
@@ -484,14 +538,75 @@ export default function AlertsNotificationsPage(): React.ReactElement {
         if (reason === null) return;
         if (!reason.trim()) {
             setSelectedAlertId(alert.id);
-            setActionFeedback({ type: "error", text: lang === "en" ? "A reason is required." : "Cần nhập lý do mở lại." });
+            setActionFeedback({
+                type: "error",
+                text: lang === "en" ? "A reason is required." : "Cần nhập lý do mở lại.",
+            });
             return;
         }
         void performAlertAction(
             alert,
-            () => reopenAlert(Number(alert.id), reason.trim()),
+            () => reopenAlert(alert.numericId, reason.trim()),
             lang === "en" ? "Alert reopened." : "Đã mở lại cảnh báo.",
         );
+    };
+
+    const openCreateTicketModal = (alertItem: AlertItem) => {
+        setSelectedAlertId(alertItem.id);
+        setActionFeedback(null);
+        if (!canDispatchTicket) return;
+        if (alertItem.activeTicketId) {
+            router.push("/maintenance");
+            return;
+        }
+        setTicketPriority(alertItem.severity === "CRITICAL" ? "CRITICAL" : "HIGH");
+        setTicketAssigneeId(alertItem.assignedTo ? String(alertItem.assignedTo) : "");
+        setTicketNotes(`${alertItem.alertType} — ${alertItem.machineLabel}: ${alertItem.description}`);
+        setOpenDropdown(null);
+        setIsTicketModalOpen(true);
+    };
+
+    const handleCreateTicketSubmit = async (e: React.SyntheticEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        if (!selectedAlert || !canDispatchTicket) return;
+        setCreatingTicket(true);
+        setActionFeedback(null);
+        try {
+            const category: MaintenanceCategory =
+                selectedAlert.alertType === "LOW_STOCK"
+                    ? "REFILL"
+                    : selectedAlert.alertType === "OFFLINE"
+                        ? "OFFLINE"
+                        : selectedAlert.alertType === "LEAK"
+                            ? "LEAK"
+                            : selectedAlert.alertType === "DISPENSE_FAILED"
+                                ? "DISPENSING"
+                                : "REPAIR";
+            const parsedAssignee = ticketAssigneeId.trim() ? Number(ticketAssigneeId.trim()) : null;
+            const created = await createTicket({
+                machineId: selectedAlert.machineId,
+                title: `[${selectedAlert.id}] ${selectedAlert.alertType}`,
+                description: ticketNotes.trim() || selectedAlert.description,
+                category,
+                priority: ticketPriority,
+                dueAt: null,
+                assigneeId: parsedAssignee && Number.isSafeInteger(parsedAssignee) && parsedAssignee > 0 ? parsedAssignee : null,
+            });
+            setIsTicketModalOpen(false);
+            showToast(
+                lang === "en"
+                    ? `Created maintenance ticket #${created.id}.`
+                    : `Đã tạo phiếu bảo trì #${created.id}.`,
+            );
+            void refreshAlerts();
+        } catch (err) {
+            setActionFeedback({
+                type: "error",
+                text: err instanceof Error ? err.message : "Không thể tạo phiếu bảo trì.",
+            });
+        } finally {
+            setCreatingTicket(false);
+        }
     };
 
     const renderSeverityBadge = (sev: AlertSeverity) => {
@@ -512,6 +627,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
         { key: "WARNING", label: formatSeverity("WARNING"), count: summaryCounts.WARNING, color: "#FB923C" },
         { key: "INFO", label: formatSeverity("INFO"), count: summaryCounts.INFO, color: "#38BDF8" },
     ];
+
     const categoryTabs: { id: "ALL" | AlertCategory; label: string; icon: typeof ShieldAlert; count: number }[] = [
         { id: "ALL", label: lang === "en" ? "All" : "Tất cả", icon: ShieldAlert, count: contextFilteredAlerts.length },
         { id: "MACHINE", label: formatCategory("MACHINE"), icon: Cpu, count: contextFilteredAlerts.filter((a) => a.category === "MACHINE").length },
@@ -558,7 +674,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                     </div>
                 </div>
 
-                {/* 5 KPI MỨC ĐỘ */}
+                {/* KPI MỨC ĐỘ */}
                 <div className={styles.summaryGrid}>
                     {severityCards.map((card) => (
                         <div
@@ -599,7 +715,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                         <Search className={styles.searchIcon} />
                         <input
                             type="text"
-                            placeholder={lang === "en" ? "Search alert ID, machine, or alert type..." : "Tìm mã cảnh báo, máy hoặc loại cảnh báo..."}
+                            placeholder={lang === "en" ? "Search alert ID, station, brand, alert type..." : "Tìm mã cảnh báo, trạm, thương hiệu, loại cảnh báo..."}
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             className={styles.searchInput}
@@ -688,7 +804,6 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                             </div>
                         )}
                     </div>
-
                 </div>
 
                 <div className={styles.filterRowBottom}>
@@ -720,17 +835,17 @@ export default function AlertsNotificationsPage(): React.ReactElement {
             </div>
 
             {loadError && (
-                <div role="alert" style={{ padding: "1rem", marginBottom: "1rem", borderRadius: "10px", color: "#F87171", background: "rgba(248, 113, 113, 0.12)", border: "1px solid rgba(248, 113, 113, 0.4)" }}>
-                    {lang === "en" ? "Could not load alerts: " : "Không tải được cảnh báo: "}{loadError}
-                    <button type="button" onClick={() => void refreshAlerts()} className={styles.secondaryGoldBtn} style={{ marginLeft: "0.75rem" }}>
+                <div role="alert" style={{ padding: "1rem", marginBottom: "1rem", borderRadius: "10px", color: "#F87171", background: "rgba(248, 113, 113, 0.12)", border: "1px solid rgba(248, 113, 113, 0.4)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
+                    <span>{lang === "en" ? "Could not load alerts: " : "Không tải được cảnh báo: "}{loadError}</span>
+                    <button type="button" onClick={() => void refreshAlerts()} className={styles.secondaryGoldBtn}>
                         {lang === "en" ? "Retry" : "Thử lại"}
                     </button>
                 </div>
             )}
 
-            {/* ALERT TABLE */}
+            {/* BẢNG CẢNH BÁO */}
             {isLoading ? (
-                <div role="status" style={{ textAlign: "center", padding: "3rem", color: "#CBD5E1" }}>
+                <div role="status" style={{ textAlign: "center", padding: "3rem", background: "#121622", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.12)", color: "#CBD5E1" }}>
                     {lang === "en" ? "Loading alerts..." : "Đang tải cảnh báo..."}
                 </div>
             ) : loadError && alerts.length === 0 ? null : displayedAlerts.length > 0 ? (
@@ -740,7 +855,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                             <thead className={styles.tableHead}>
                             <tr>
                                 <th>{lang === "en" ? "Time & ID" : "Thời điểm & Mã"}</th>
-                                <th>{lang === "en" ? "Machine" : "Máy"}</th>
+                                <th>{lang === "en" ? "Station & Brand" : "Trạm & Thương hiệu"}</th>
                                 <th>{lang === "en" ? "Alert Type" : "Loại cảnh báo"}</th>
                                 <th>{lang === "en" ? "Level" : "Mức tồn"}</th>
                                 <th>{lang === "en" ? "Severity" : "Mức độ"}</th>
@@ -764,7 +879,10 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                         <div style={{ fontSize: "0.76rem", color: "#F5E6AD", fontWeight: 700 }}>{alert.id}</div>
                                     </td>
                                     <td className={styles.tableCell}>
-                                        <div style={{ fontWeight: 700 }}>Machine #{alert.machineId}</div>
+                                        <div style={{ fontWeight: 700 }}>{alert.machineLabel}</div>
+                                        <div style={{ fontSize: "0.76rem", color: "#94A3B8" }}>
+                                            {alert.brandName}{alert.machineLocation !== "—" ? ` • ${alert.machineLocation}` : ""}
+                                        </div>
                                     </td>
                                     <td className={styles.tableCell}>
                                         <div style={{ fontWeight: 700, color: "#F5E6AD" }}>{alert.alertType}</div>
@@ -793,7 +911,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                                     {lang === "en" ? "View Details" : "Xem chi tiết"}
                                                 </button>
                                                 {canAcknowledgeAlert && alert.status !== "RESOLVED" && (
-                                                    <button type="button" disabled={busyAlertId === alert.id} onClick={() => { handleAcknowledge(alert); setOpenMenuId(null); }} className={styles.customDropdownItem}>
+                                                    <button type="button" disabled={busyAlertId === alert.id} onClick={() => { handleAcknowledge(alert); setOpenMenuId(null); }} className={styles.customDropdownItem} style={{ color: "#38BDF8" }}>
                                                         {lang === "en" ? "Acknowledge" : "Xác nhận tiếp nhận"}
                                                     </button>
                                                 )}
@@ -802,13 +920,20 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                                         {lang === "en" ? "Assign" : "Phân công"}
                                                     </button>
                                                 )}
+                                                {canDispatchTicket && (
+                                                    <button type="button" onClick={() => { openCreateTicketModal(alert); setOpenMenuId(null); }} className={styles.customDropdownItem} style={{ color: "#F5E6AD" }}>
+                                                        {alert.activeTicketId
+                                                            ? (lang === "en" ? `View Ticket #${alert.activeTicketId}` : `Xem phiếu #${alert.activeTicketId}`)
+                                                            : (lang === "en" ? "Create Ticket" : "Tạo phiếu bảo trì")}
+                                                    </button>
+                                                )}
                                                 {canResolveAlert && alert.status !== "RESOLVED" && (
-                                                    <button type="button" disabled={busyAlertId === alert.id} onClick={() => { handleResolve(alert); setOpenMenuId(null); }} className={styles.customDropdownItem}>
+                                                    <button type="button" disabled={busyAlertId === alert.id} onClick={() => { handleResolve(alert); setOpenMenuId(null); }} className={styles.customDropdownItem} style={{ color: "#34D399" }}>
                                                         {lang === "en" ? "Resolve" : "Đánh dấu đã xử lý"}
                                                     </button>
                                                 )}
                                                 {canResolveAlert && alert.status === "RESOLVED" && (
-                                                    <button type="button" disabled={busyAlertId === alert.id} onClick={() => { handleReopen(alert); setOpenMenuId(null); }} className={styles.customDropdownItem}>
+                                                    <button type="button" disabled={busyAlertId === alert.id} onClick={() => { handleReopen(alert); setOpenMenuId(null); }} className={styles.customDropdownItem} style={{ color: "#FBBF24" }}>
                                                         {lang === "en" ? "Reopen" : "Mở lại"}
                                                     </button>
                                                 )}
@@ -840,7 +965,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                 <div className={styles.drawerOverlay} onClick={() => setSelectedAlertId(null)}>
                     <div className={styles.drawerPanel} onClick={(e) => e.stopPropagation()}>
                         <div className={styles.drawerHeader}>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
                                 <div style={{ minWidth: 0 }}>
                                     <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", marginBottom: "0.25rem", flexWrap: "wrap" }}>
                                         <strong style={{ color: "#D4AF37", fontSize: "0.82rem" }}>{selectedAlert.id}</strong>
@@ -849,25 +974,25 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                     </div>
                                     <h2 style={{ fontSize: "1.2rem", fontWeight: 700, margin: 0 }}>{selectedAlert.alertType}</h2>
                                     <div style={{ fontSize: "0.78rem", color: "#94A3B8", marginTop: "2px" }}>
-                                        {selectedAlert.timestamp} • Machine #{selectedAlert.machineId}
+                                        {selectedAlert.timestamp} • {selectedAlert.machineLabel}{selectedAlert.brandName !== "—" ? ` • ${selectedAlert.brandName}` : ""}
                                     </div>
                                 </div>
 
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexShrink: 0 }}>
-                                    {selectedAlert.activeTicketId && (
-                                        <button type="button" onClick={() => router.push("/maintenance")} className={styles.secondaryGoldBtn}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexShrink: 0, flexWrap: "wrap" }}>
+                                    {canDispatchTicket && (
+                                        <button type="button" onClick={() => openCreateTicketModal(selectedAlert)} className={styles.secondaryGoldBtn}>
                                             <Wrench size={14} color="#D4AF37" />
-                                            <span>#{selectedAlert.activeTicketId}</span>
+                                            <span>{selectedAlert.activeTicketId ? `#${selectedAlert.activeTicketId}` : lang === "en" ? "Ticket" : "Tạo phiếu"}</span>
                                         </button>
                                     )}
                                     {canAcknowledgeAlert && selectedAlert.status !== "RESOLVED" && (
                                         <button type="button" onClick={() => handleAcknowledge(selectedAlert)} disabled={busyAlertId === selectedAlert.id} className={styles.secondaryGoldBtn}>
-                                            <Check size={14} />{lang === "en" ? "Acknowledge" : "Tiếp nhận"}
+                                            <Check size={14} /><span>{lang === "en" ? "Acknowledge" : "Tiếp nhận"}</span>
                                         </button>
                                     )}
                                     {canAssignAlert && selectedAlert.status !== "RESOLVED" && (
                                         <button type="button" onClick={() => handleAssign(selectedAlert)} disabled={busyAlertId === selectedAlert.id} className={styles.secondaryGoldBtn}>
-                                            {lang === "en" ? "Assign" : "Phân công"}
+                                            <UserPlus size={14} /><span>{lang === "en" ? "Assign" : "Phân công"}</span>
                                         </button>
                                     )}
                                     {canResolveAlert && (
@@ -878,7 +1003,7 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                             className={styles.primaryGoldBtn}
                                         >
                                             <Check size={14} />
-                                            <span>{selectedAlert.status === "RESOLVED" ? (lang === "en" ? "Reopen" : "Mở lại") : lang === "en" ? "Resolve" : "Xử lý"}</span>
+                                            <span>{selectedAlert.status === "RESOLVED" ? (lang === "en" ? "Reopen" : "Mở lại") : lang === "en" ? "Resolve" : "Đóng cảnh báo"}</span>
                                         </button>
                                     )}
                                     <button type="button" onClick={() => setSelectedAlertId(null)} className={styles.secondaryGoldBtn} style={{ padding: "0.45rem 0.6rem" }}>
@@ -920,7 +1045,13 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                         <div className={styles.glassCard} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                                             <div>
                                                 <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Station" : "Trạm Kiosk"}</div>
-                                                <div style={{ fontWeight: 700 }}>Machine #{selectedAlert.machineId}</div>
+                                                <div style={{ fontWeight: 700 }}>{selectedAlert.machineLabel}</div>
+                                                {selectedAlert.machineLocation !== "—" && (
+                                                    <div style={{ fontSize: "0.78rem", color: "#CBD5E1" }}>
+                                                        <MapPin size={12} color="#D4AF37" style={{ display: "inline", marginRight: "4px" }} />
+                                                        {selectedAlert.machineLocation}
+                                                    </div>
+                                                )}
                                             </div>
                                             <button type="button" onClick={() => router.push(`/machines/${selectedAlert.machineId}`)} className={styles.secondaryGoldBtn} style={{ padding: "0.4rem 0.65rem", fontSize: "0.76rem" }}>
                                                 <span>{lang === "en" ? "Open" : "Mở máy"}</span>
@@ -929,25 +1060,27 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                         </div>
 
                                         <div className={styles.glassCard}>
-                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Product & Slot" : "Sản phẩm & Khoang"}</div>
+                                            <div style={{ fontSize: "0.74rem", color: "#94A3B8" }}>{lang === "en" ? "Slot & Assignment" : "Khoang & Phân công"}</div>
+                                            <div style={{ fontWeight: 700, color: "#F5E6AD" }}>
+                                                {selectedAlert.slotId === null ? (lang === "en" ? "No linked slot" : "Không có khoang liên kết") : `${lang === "en" ? "Slot" : "Khoang"} #${selectedAlert.slotId}`}
+                                            </div>
                                             <div style={{ fontSize: "0.78rem", color: "#CBD5E1" }}>
-                                                {selectedAlert.slotId === null ? (lang === "en" ? "No linked slot" : "Không có khe liên kết") : `${lang === "en" ? "Slot record" : "ID khe"} #${selectedAlert.slotId}`} • {formatCategory(selectedAlert.category)}
+                                                {formatCategory(selectedAlert.category)} • {selectedAlert.assignedTo ? `User #${selectedAlert.assignedTo}` : (lang === "en" ? "Unassigned" : "Chưa phân công")}
                                             </div>
                                         </div>
                                     </div>
 
                                     <div className={styles.glassCard}>
-                                        <strong>{lang === "en" ? "Condition" : "Tình trạng điều kiện"}</strong>
-                                        <p style={{ margin: "0.35rem 0 0", color: "#CBD5E1" }}>
-                                            {selectedAlert.underlyingIssuePersists ? (lang === "en" ? "The reported condition is still active." : "Điều kiện gây cảnh báo vẫn đang hoạt động.") : (lang === "en" ? "The reported condition is no longer active." : "Điều kiện gây cảnh báo hiện không còn hoạt động.")}
+                                        <strong style={{ color: "#D4AF37", fontSize: "0.82rem" }}>{lang === "en" ? "Condition Status" : "Tình trạng cảm biến / điều kiện"}</strong>
+                                        <p style={{ margin: "0.35rem 0 0", color: "#CBD5E1", fontSize: "0.84rem" }}>
+                                            {selectedAlert.underlyingIssuePersists
+                                                ? (lang === "en" ? "The reported condition is still active." : "Điều kiện gây cảnh báo vẫn đang hoạt động.")
+                                                : (lang === "en" ? "The reported condition is no longer active." : "Điều kiện gây cảnh báo hiện đã ổn định.")}
                                         </p>
                                     </div>
                                 </div>
-                            ) : selectedAlert.history.length > 0 ? (
+                            ) : (
                                 <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-                                    <p style={{ margin: 0, color: "#94A3B8", fontSize: "0.78rem" }}>
-                                        {lang === "en" ? "This is a partial timeline from fields returned by the alerts API, not a complete audit history." : "Đây là dòng thời gian một phần từ API cảnh báo, không phải lịch sử audit đầy đủ."}
-                                    </p>
                                     {selectedAlert.history.map((h) => (
                                         <div key={h.id} className={styles.glassCard} style={{ borderLeft: "3px solid #D4AF37" }}>
                                             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem" }}>
@@ -957,10 +1090,6 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                             <p style={{ margin: "0.3rem 0 0 0", fontSize: "0.82rem", color: "#CBD5E1" }}>{h.note}</p>
                                         </div>
                                     ))}
-                                </div>
-                            ) : (
-                                <div className={styles.glassCard}>
-                                    {lang === "en" ? "No alert history is available." : "API chưa cung cấp lịch sử chi tiết cảnh báo."}
                                 </div>
                             )}
                         </div>
@@ -987,6 +1116,83 @@ export default function AlertsNotificationsPage(): React.ReactElement {
                                 </strong>
                             </div>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL TẠO PHIẾU BẢO TRÌ */}
+            {isTicketModalOpen && selectedAlert && canDispatchTicket && (
+                <div className={styles.modalOverlay} onClick={() => setIsTicketModalOpen(false)}>
+                    <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                            <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700 }}>
+                                {lang === "en" ? "Create Maintenance Ticket" : "Tạo phiếu bảo trì"}
+                            </h3>
+                            <button type="button" onClick={() => setIsTicketModalOpen(false)} className={styles.secondaryGoldBtn} style={{ padding: "0.35rem 0.5rem" }}>
+                                <X size={15} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={(e) => void handleCreateTicketSubmit(e)}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem", marginBottom: "0.9rem" }}>
+                                <div className={styles.customDropdownWrap}>
+                                    <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.35rem" }}>
+                                        {lang === "en" ? "Priority" : "Mức ưu tiên"}
+                                    </label>
+                                    <button type="button" onClick={() => setOpenDropdown(openDropdown === "TICKET_PRIORITY" ? null : "TICKET_PRIORITY")} className={styles.customDropdownTrigger} style={{ width: "100%" }}>
+                                        <span>{ticketPriority}</span>
+                                        <ChevronDown size={13} color="#D4AF37" />
+                                    </button>
+                                    {openDropdown === "TICKET_PRIORITY" && (
+                                        <div className={styles.customDropdownMenu} style={{ width: "100%" }}>
+                                            {(["CRITICAL", "HIGH", "NORMAL", "LOW"] as const).map((p) => (
+                                                <button key={p} type="button" onClick={() => { setTicketPriority(p); setOpenDropdown(null); }} className={styles.customDropdownItem}>
+                                                    {p}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.35rem" }}>
+                                        {lang === "en" ? "Technician User ID (optional)" : "ID Kỹ thuật viên (tùy chọn)"}
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        value={ticketAssigneeId}
+                                        onChange={(e) => setTicketAssigneeId(e.target.value)}
+                                        placeholder="e.g. 4"
+                                        className={styles.searchInput}
+                                        style={{ paddingLeft: "0.75rem" }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ marginBottom: "1rem" }}>
+                                <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", fontWeight: 600, marginBottom: "0.35rem" }}>
+                                    {lang === "en" ? "Work Order Notes" : "Mô tả công việc bảo trì"}
+                                </label>
+                                <textarea
+                                    rows={3}
+                                    value={ticketNotes}
+                                    onChange={(e) => setTicketNotes(e.target.value)}
+                                    className={styles.searchInput}
+                                    style={{ paddingLeft: "0.75rem", height: "auto" }}
+                                />
+                            </div>
+
+                            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem" }}>
+                                <button type="button" onClick={() => setIsTicketModalOpen(false)} className={styles.secondaryGoldBtn}>
+                                    {lang === "en" ? "Cancel" : "Hủy"}
+                                </button>
+                                <button type="submit" disabled={creatingTicket} className={styles.primaryGoldBtn}>
+                                    <Wrench size={14} />
+                                    <span>{creatingTicket ? (lang === "en" ? "Creating..." : "Đang tạo...") : (lang === "en" ? "Create Ticket" : "Tạo phiếu")}</span>
+                                </button>
+                            </div>
+                        </form>
                     </div>
                 </div>
             )}

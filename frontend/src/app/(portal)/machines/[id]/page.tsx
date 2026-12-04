@@ -23,12 +23,14 @@ import {
     WifiOff,
     Globe,
     ChevronDown,
+    RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import styles from "./machine-detail.module.css";
 import { InternalRole, ROLE_PERMISSIONS, normalizeRole } from "@/lib/rbac";
-import { getMachine, getMachineSlots } from "@/lib/machines-api";
+import { getMachine, getMachines, getMachineSlots } from "@/lib/machines-api";
+import type { MachineResponse } from "@/lib/machines-api";
 
 interface MachineSlotConfig {
     slotNumber: number;
@@ -41,6 +43,7 @@ interface MachineSlotConfig {
     capacityMl: number | null;
     thresholdMl: number;
     enabled: boolean;
+    status: string;
 }
 
 interface DeviceLogEntry {
@@ -73,15 +76,7 @@ const DEFAULT_CATALOG_OPTIONS: CatalogPerfumeOption[] = [
     { slot: 33, name: "YSL Libre Eau de Parfum", brand: "Yves Saint Laurent", price: 14000, cap: 90 },
 ];
 
-const MACHINES_STORAGE_KEY = "scentstation_commercial_machines_v2";
-const KIOSK_PER_UNIT_STOCK_KEY = "scentstation_per_kiosk_stock_matrix_v2";
-const INVENTORY_MOVEMENTS_KEY = "scentstation_inventory_movements_v2";
-const AUDIT_LOGS_STORAGE_KEY = "scentstation_audit_logs_v2";
 const LANGUAGE_STORAGE_KEY = "scentstation_preferred_lang_v1";
-
-function formatNowStr(): string {
-    return new Date().toISOString().replace("T", " ").slice(0, 19);
-}
 
 const isExactMatch = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -96,23 +91,23 @@ export default function MachineDetailPage() {
 
     const [lang, setLang] = useState<"en" | "vi">("vi");
     const [currentRole, setCurrentRole] = useState<InternalRole>("PSA");
-    const [currentActorLabel, setCurrentActorLabel] = useState<string>("Platform Super Administrator");
 
-    const [canonicalCode, setCanonicalCode] = useState<string>("");
-    const [serialNumber, setSerialNumber] = useState<string>("");
+    const [canonicalCode, setCanonicalCode] = useState<string>(rawId);
+    const [serialNumber, setSerialNumber] = useState<string>("—");
     const [connectionStatus, setConnectionStatus] = useState<"ONLINE" | "OFFLINE">("OFFLINE");
     const [operatingMode, setOperatingMode] = useState<"ACTIVE" | "MAINTENANCE" | "DISABLED">("DISABLED");
-    const [locationName, setLocationName] = useState<string>("");
-    const [streetAddress, setStreetAddress] = useState<string>("");
-    const [brandTenant, setBrandTenant] = useState<string>("");
-    const [firmwareVersion, setFirmwareVersion] = useState<string>("");
-    const [configVersion, setConfigVersion] = useState<string>("");
-    const [chamberTemp, setChamberTemp] = useState<string>("");
-    const [syncState, setSyncState] = useState<"SYNCED" | "PENDING_ACK">("SYNCED");
+    const [locationName, setLocationName] = useState<string>("—");
+    const [streetAddress, setStreetAddress] = useState<string>("—");
+    const [brandTenant, setBrandTenant] = useState<string>("—");
+    const [firmwareVersion, setFirmwareVersion] = useState<string>("—");
+    const [configVersion, setConfigVersion] = useState<string>("—");
+    const [chamberTemp, setChamberTemp] = useState<string>("—");
+    const [syncState] = useState<"SYNCED" | "PENDING_ACK">("SYNCED");
 
     const [slots, setSlots] = useState<MachineSlotConfig[]>([]);
+    const [isLoading, setIsLoading] = useState<boolean>(true);
     const [machineApiError, setMachineApiError] = useState<string | null>(null);
-    const [logs, setLogs] = useState<DeviceLogEntry[]>([]);
+    const [logs] = useState<DeviceLogEntry[]>([]);
 
     const [activeModal, setActiveModal] = useState<"RESTART" | "EDIT_INFO" | "REMOTE_CONTROL" | "LOGS" | "TICKET" | "ASSIGN_SLOT" | null>(null);
     const [selectedSlotForAssign, setSelectedSlotForAssign] = useState<MachineSlotConfig | null>(null);
@@ -125,14 +120,14 @@ export default function MachineDetailPage() {
     const [selectedCommand, setSelectedCommand] = useState<string>("STATUS_PING");
     const [isCmdMenuOpen, setIsCmdMenuOpen] = useState<boolean>(false);
     const [commandFeedback, setCommandFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
-    const [hasOpenTicket, setHasOpenTicket] = useState<boolean>(false);
-    const [activeTicketCode, setActiveTicketCode] = useState<string | null>(null);
+    const [hasOpenTicket] = useState<boolean>(false);
+    const [activeTicketCode] = useState<string | null>(null);
     const [ticketPriority, setTicketPriority] = useState<"URGENT" | "HIGH" | "NORMAL">("HIGH");
     const [isPriorityMenuOpen, setIsPriorityMenuOpen] = useState<boolean>(false);
     const [ticketDesc, setTicketDesc] = useState<string>("");
     const [logFilterType, setLogFilterType] = useState<string>("ALL");
 
-    // Phân quyền chuẩn 6 vai trò nội bộ
+    // API hiện tại chỉ cung cấp đọc chi tiết máy và khe chứa
     const canOperateMachine = false;
     const canToggleMaintenance = false;
     const canDiagnosticSpray = false;
@@ -182,54 +177,77 @@ export default function MachineDetailPage() {
                 const parsedUser = JSON.parse(rawUser);
                 const resolvedRole = normalizeRole(parsedUser.roleCode || parsedUser.role || parsedUser.roles?.[0]);
                 setCurrentRole(resolvedRole);
-                setCurrentActorLabel(parsedUser.fullName || parsedUser.name || ROLE_PERMISSIONS[resolvedRole].label);
             }
 
-            const machineId = Number(rawId);
-            if (!Number.isSafeInteger(machineId) || machineId <= 0) {
-                throw new Error("Machine URL must contain the numeric database ID.");
-            }
+            setIsLoading(true);
             setMachineApiError(null);
-            const [machine, machineSlots] = await Promise.all([
-                getMachine(machineId),
-                getMachineSlots(machineId),
-            ]);
-            const nextConn = machine.connectionStatus === "ONLINE" ? "ONLINE" : "OFFLINE";
-            const nextMode = machine.operatingStatus === "MAINTENANCE"
-                ? "MAINTENANCE"
-                : machine.operatingStatus === "DISABLED" || nextConn === "OFFLINE"
-                    ? "DISABLED"
-                    : "ACTIVE";
+
+            let machine: MachineResponse;
+            const parsedNum = Number(rawId);
+            if (Number.isSafeInteger(parsedNum) && parsedNum > 0) {
+                machine = await getMachine(parsedNum);
+            } else {
+                const allMachines = await getMachines();
+                const found = allMachines.find(
+                    (m) =>
+                        m.deviceIdentity.toLowerCase() === rawId.toLowerCase() ||
+                        m.serialNumber.toLowerCase() === rawId.toLowerCase()
+                );
+                if (!found) {
+                    throw new Error(
+                        lang === "en"
+                            ? `Machine "${rawId}" not found.`
+                            : `Không tìm thấy máy "${rawId}".`
+                    );
+                }
+                machine = found;
+            }
+
+            const machineSlots = await getMachineSlots(machine.id);
+
+            const nextConn: "ONLINE" | "OFFLINE" = machine.connectionStatus === "ONLINE" ? "ONLINE" : "OFFLINE";
+            const nextMode: "ACTIVE" | "MAINTENANCE" | "DISABLED" =
+                machine.operatingStatus === "MAINTENANCE"
+                    ? "MAINTENANCE"
+                    : machine.operatingStatus === "DISABLED" || nextConn === "OFFLINE"
+                        ? "DISABLED"
+                        : "ACTIVE";
+
             setCanonicalCode(machine.deviceIdentity);
             setSerialNumber(machine.serialNumber);
             setBrandTenant(machine.brandName);
             setLocationName(machine.locationName ?? "—");
-            setStreetAddress("—");
+            setStreetAddress(machine.locationName ?? "—");
             setFirmwareVersion(machine.firmwareVersion ?? "—");
             setConfigVersion("—");
             setChamberTemp("—");
             setConnectionStatus(nextConn);
             setOperatingMode(nextMode);
-            setSlots(machineSlots.map((slot) => ({
-                slotNumber: slot.slotNumber,
-                productName: slot.productName ?? "—",
-                brand: machine.brandName,
-                bottleCode: null,
-                pricePerSpray: slot.effectivePrice,
-                sprayDurationMs: slot.sprayDurationMs,
-                remainingVolumeMl: null,
-                capacityMl: null,
-                thresholdMl: slot.lowStockThreshold,
-                enabled: slot.status === "ACTIVE" && nextConn === "ONLINE" && nextMode === "ACTIVE",
-            })));
+            setSlots(
+                machineSlots.map((slot) => ({
+                    slotNumber: slot.slotNumber,
+                    productName: slot.productName ?? "—",
+                    brand: machine.brandName,
+                    bottleCode: null,
+                    pricePerSpray: slot.effectivePrice,
+                    sprayDurationMs: slot.sprayDurationMs,
+                    remainingVolumeMl: null,
+                    capacityMl: null,
+                    thresholdMl: slot.lowStockThreshold,
+                    enabled: slot.status === "ACTIVE" && nextConn === "ONLINE" && nextMode === "ACTIVE",
+                    status: slot.status,
+                }))
+            );
         } catch (error) {
             setMachineApiError(error instanceof Error ? error.message : "Unable to load machine details.");
+        } finally {
+            setIsLoading(false);
         }
-    }, [rawId]);
+    }, [rawId, lang]);
 
     useEffect(() => {
-        loadMachineData();
-        const handleSync = () => loadMachineData();
+        void loadMachineData();
+        const handleSync = () => void loadMachineData();
         window.addEventListener("storage", handleSync);
         window.addEventListener("focus", handleSync);
         window.addEventListener("scentstation-sync", handleSync);
@@ -240,219 +258,49 @@ export default function MachineDetailPage() {
         };
     }, [loadMachineData]);
 
-    const persistMachineState = useCallback(
-        (nextSlots: MachineSlotConfig[], nextConn: "ONLINE" | "OFFLINE", nextMode: "ACTIVE" | "MAINTENANCE" | "DISABLED", actionName: string) => {
-            try {
-                const kKey = canonicalCode.toLowerCase();
-                const fleetStatus: "ONLINE" | "MAINTENANCE" | "OFFLINE" =
-                    nextConn === "OFFLINE" ? "OFFLINE" : nextMode === "MAINTENANCE" ? "MAINTENANCE" : "ONLINE";
-
-                const rawMatrix = localStorage.getItem(KIOSK_PER_UNIT_STOCK_KEY);
-                const perKioskMatrix: Record<string, Record<string, number>> = rawMatrix ? JSON.parse(rawMatrix) : {};
-                if (!perKioskMatrix[kKey]) perKioskMatrix[kKey] = {};
-                nextSlots.forEach((sl) => {
-                    perKioskMatrix[kKey][sl.productName.trim().toLowerCase()] = Number(sl.remainingVolumeMl);
-                });
-                localStorage.setItem(KIOSK_PER_UNIT_STOCK_KEY, JSON.stringify(perKioskMatrix));
-
-                const rawFleet = localStorage.getItem(MACHINES_STORAGE_KEY);
-                if (rawFleet) {
-                    const parsedFleet = JSON.parse(rawFleet);
-                    if (Array.isArray(parsedFleet)) {
-                        const updatedFleet = parsedFleet.map((m: Record<string, unknown>) =>
-                            String(m.code || m.id || "").toLowerCase() === kKey
-                                ? {
-                                    ...m,
-                                    locationName,
-                                    address: streetAddress,
-                                    status: fleetStatus,
-                                    connectionStatus: nextConn,
-                                    operatingStatus: nextMode,
-                                    slots: nextSlots.map((sl) => ({
-                                        slotLabel: `Slot 0${sl.slotNumber}`,
-                                        fragranceName: sl.productName,
-                                        brand: sl.brand,
-                                        bottleCode: sl.bottleCode,
-                                        sprayDurationMs: sl.sprayDurationMs,
-                                        remainingMl: sl.remainingVolumeMl,
-                                        capacityMl: sl.capacityMl,
-                                        lowStockThresholdMl: sl.thresholdMl,
-                                        slotEnabled: sl.enabled,
-                                        pricePerSpray: sl.pricePerSpray,
-                                    })),
-                                }
-                                : m
-                        );
-                        localStorage.setItem(MACHINES_STORAGE_KEY, JSON.stringify(updatedFleet));
-                    }
-                }
-
-                const rawAudit = localStorage.getItem(AUDIT_LOGS_STORAGE_KEY);
-                const auditList = rawAudit ? JSON.parse(rawAudit) : [];
-                auditList.unshift({
-                    id: `AUD-${Date.now().toString().slice(-4)}`,
-                    timestamp: new Date().toISOString(),
-                    actor: currentActorLabel,
-                    role: currentRole,
-                    action: actionName,
-                    entityType: "MACHINES",
-                    entityId: canonicalCode,
-                    severity: "INFO",
-                    sourceIp: "127.0.0.1",
-                });
-                localStorage.setItem(AUDIT_LOGS_STORAGE_KEY, JSON.stringify(auditList.slice(0, 250)));
-
-                window.dispatchEvent(new Event("scentstation-sync"));
-            } catch {
-                // Safe fallback
-            }
-        },
-        [canonicalCode, currentActorLabel, currentRole, locationName, streetAddress]
-    );
-
     const handleToggleMaintenance = () => {
         if (!canToggleMaintenance) return;
-        const nextMode: "ACTIVE" | "MAINTENANCE" = operatingMode === "ACTIVE" ? "MAINTENANCE" : "ACTIVE";
-        const nextConn: "ONLINE" | "OFFLINE" = nextMode === "ACTIVE" ? "ONLINE" : connectionStatus;
-        const nextSlots = slots.map((s) => ({ ...s, enabled: nextMode === "ACTIVE" && s.remainingVolumeMl !== null && s.remainingVolumeMl >= 0.12 }));
-        setOperatingMode(nextMode);
-        setConnectionStatus(nextConn);
-        setSlots(nextSlots);
-        persistMachineState(nextSlots, nextConn, nextMode, `MACHINE_MODE_${nextMode}`);
-        showBanner(
-            lang === "en"
-                ? `Station switched to ${nextMode}.`
-                : `Đã chuyển trạm sang chế độ ${formatModeLabel(nextMode)}.`
-        );
+        showBanner(lang === "en" ? "Maintenance control API is not available." : "API điều khiển bảo trì chưa khả dụng.", "error");
     };
 
     const handleToggleConnection = () => {
         if (!canOperateMachine) return;
-        const nextConn: "ONLINE" | "OFFLINE" = connectionStatus === "ONLINE" ? "OFFLINE" : "ONLINE";
-        const nextMode: "ACTIVE" | "DISABLED" = nextConn === "ONLINE" ? "ACTIVE" : "DISABLED";
-        const nextSlots = slots.map((s) => ({ ...s, enabled: nextConn === "ONLINE" && s.remainingVolumeMl !== null && s.remainingVolumeMl >= 0.12 }));
-        setConnectionStatus(nextConn);
-        setOperatingMode(nextMode);
-        setSlots(nextSlots);
-        persistMachineState(nextSlots, nextConn, nextMode, `MACHINE_CONN_${nextConn}`);
-        showBanner(
-            lang === "en" ? `Station is now ${nextConn}.` : `Trạm đã chuyển sang ${nextConn === "ONLINE" ? "Trực tuyến" : "Ngoại tuyến"}.`,
-            nextConn === "OFFLINE" ? "error" : "success"
-        );
+        showBanner(lang === "en" ? "Connection control API is not available." : "API điều khiển kết nối chưa khả dụng.", "error");
     };
 
-    const handleDiagnosticSpray = (slotNum: number) => {
+    const handleDiagnosticSpray = (_slotNum: number) => {
         if (!canDiagnosticSpray) return;
-        if (operatingMode !== "MAINTENANCE") {
-            showBanner(
-                lang === "en"
-                    ? "Diagnostic spray is only allowed in Maintenance Mode."
-                    : "Chỉ được thực hiện xịt chẩn đoán khi máy đang ở chế độ Bảo trì.",
-                "error"
-            );
-            return;
-        }
-        const target = slots.find((s) => s.slotNumber === slotNum);
-        if (!target || target.remainingVolumeMl === null || target.remainingVolumeMl < 0.12) return;
-        const nextMl = Number(Math.max(0, target.remainingVolumeMl - 0.12).toFixed(2));
-        const nextSlots = slots.map((s) => (s.slotNumber === slotNum ? { ...s, remainingVolumeMl: nextMl } : s));
-        setSlots(nextSlots);
-        persistMachineState(nextSlots, connectionStatus, operatingMode, "DIAGNOSTIC_SPRAY");
-
-        try {
-            const rawMov = localStorage.getItem(INVENTORY_MOVEMENTS_KEY);
-            const movs = rawMov ? JSON.parse(rawMov) : [];
-            movs.unshift({
-                movementId: `DIAG-${Date.now()}`,
-                kioskCode: canonicalCode,
-                slotNumber: slotNum,
-                productName: target.productName,
-                movementType: "DIAGNOSTIC",
-                deltaMl: -0.12,
-                timestamp: new Date().toISOString(),
-            });
-            localStorage.setItem(INVENTORY_MOVEMENTS_KEY, JSON.stringify(movs.slice(0, 300)));
-        } catch {
-            // Safe fallback
-        }
-
-        setLogs((prev) => [
-            { id: `LOG-${Date.now().toString().slice(-3)}`, timestamp: formatNowStr(), type: "COMMAND", severity: "INFO", message: `Diagnostic spray Slot 0${slotNum} (-0.12ml, non-revenue).` },
-            ...prev,
-        ]);
-        showBanner(
-            lang === "en"
-                ? `Diagnostic spray logged on Slot 0${slotNum} (-0.12ml, separate from sales).`
-                : `Đã xịt chẩn đoán Khoang 0${slotNum} (-0.12ml, ghi nhận riêng khỏi doanh thu).`
-        );
+        showBanner(lang === "en" ? "Diagnostic spray API is not available." : "API xịt chẩn đoán chưa khả dụng.", "error");
     };
 
-    const handleQuickRefillSlot = (slotNum: number) => {
+    const handleQuickRefillSlot = (_slotNum: number) => {
         if (!canRefillSlot) return;
-        const nextSlots = slots.map((s) => (s.slotNumber === slotNum ? { ...s, remainingVolumeMl: s.capacityMl } : s));
-        setSlots(nextSlots);
-        persistMachineState(nextSlots, connectionStatus, operatingMode, "SLOT_REFILL");
-        showBanner(lang === "en" ? `Slot 0${slotNum} refilled to 100%.` : `Đã nạp đầy 100% cho Khoang 0${slotNum}.`);
+        showBanner(lang === "en" ? "Refill API is not available." : "API nạp bình chưa khả dụng.", "error");
     };
 
-    const handleToggleSlotLock = (slotNum: number) => {
+    const handleToggleSlotLock = (_slotNum: number) => {
         if (!canOperateMachine) return;
-        const nextSlots = slots.map((s) => (s.slotNumber === slotNum ? { ...s, enabled: !s.enabled } : s));
-        setSlots(nextSlots);
-        persistMachineState(nextSlots, connectionStatus, operatingMode, "SLOT_LOCK_TOGGLED");
-        showBanner(lang === "en" ? `Updated Slot 0${slotNum} lock state.` : `Đã cập nhật trạng thái khóa Khoang 0${slotNum}.`);
+        showBanner(lang === "en" ? "Slot lock API is not available." : "API khóa khoang chưa khả dụng.", "error");
     };
 
     const handleSaveSlotAssignment = (e: React.FormEvent) => {
         e.preventDefault();
         if (!selectedSlotForAssign || !canAssignSlot) return;
-        const found = DEFAULT_CATALOG_OPTIONS.find((c) => isExactMatch(c.name, assignPerfumeName)) || DEFAULT_CATALOG_OPTIONS[0];
-        const nextSlots = slots.map((s) =>
-            s.slotNumber === selectedSlotForAssign.slotNumber
-                ? { ...s, productName: found.name, brand: found.brand, capacityMl: found.cap, pricePerSpray: assignPrice, sprayDurationMs: assignDurationMs, thresholdMl: assignThresholdMl }
-                : s
-        );
-        setSlots(nextSlots);
-        setSyncState("PENDING_ACK");
-        persistMachineState(nextSlots, connectionStatus, operatingMode, "SLOT_CONFIG_SAVED");
         setActiveModal(null);
-        showBanner(
-            lang === "en"
-                ? `Saved Slot 0${selectedSlotForAssign.slotNumber} config. Status: Pending device confirmation.`
-                : `Đã lưu cấu hình Khoang 0${selectedSlotForAssign.slotNumber}. Trạng thái: Đang chờ máy xác nhận.`
-        );
+        showBanner(lang === "en" ? "Slot assignment API is not available." : "API gán khoang chưa khả dụng.", "error");
     };
 
     const handleExecuteRemoteCommand = () => {
         if (!canOperateMachine) return;
-        if (connectionStatus === "OFFLINE") {
-            showBanner(lang === "en" ? "Station is offline. Command rejected." : "Trạm đang ngoại tuyến. Không thể gửi lệnh.", "error");
-            setActiveModal(null);
-            return;
-        }
-        setSyncState("PENDING_ACK");
-        setLogs((prev) => [
-            { id: `LOG-${Date.now().toString().slice(-3)}`, timestamp: formatNowStr(), type: "COMMAND", severity: "INFO", message: `Dispatched [${selectedCommand}] — Waiting device ACK.` },
-            ...prev,
-        ]);
-        showBanner(
-            lang === "en"
-                ? `Command [${selectedCommand}] sent. Waiting for device ACK.`
-                : `Đã gửi lệnh [${selectedCommand}]. Đang chờ máy xác nhận.`
-        );
         setActiveModal(null);
+        showBanner(lang === "en" ? "Remote command API is not available." : "API lệnh từ xa chưa khả dụng.", "error");
     };
 
     const handleCreateTicket = (e: React.FormEvent) => {
         e.preventDefault();
         if (!canCreateTicket || hasOpenTicket) return;
-        const code = `MNT-2026-${Math.floor(810 + Math.random() * 180)}`;
-        setHasOpenTicket(true);
-        setActiveTicketCode(code);
-        setOperatingMode("MAINTENANCE");
-        persistMachineState(slots, connectionStatus, "MAINTENANCE", "TICKET_CREATED");
         setActiveModal(null);
-        showBanner(lang === "en" ? `Created ticket #${code}.` : `Đã tạo phiếu bảo trì #${code}.`);
+        showBanner(lang === "en" ? "Maintenance ticket API is not available." : "API tạo phiếu bảo trì chưa khả dụng.", "error");
     };
 
     const filteredLogs = useMemo(() => logs.filter((l) => logFilterType === "ALL" || l.type === logFilterType), [logs, logFilterType]);
@@ -468,17 +316,23 @@ export default function MachineDetailPage() {
 
                 <div style={{ display: "flex", gap: "0.55rem", alignItems: "center", flexWrap: "wrap" }}>
                     <span className={styles.syncBadge}>
+                        {ROLE_PERMISSIONS[currentRole].label} •{" "}
                         {syncState === "SYNCED"
-                            ? lang === "en" ? "Config: Synced" : "Cấu hình: Đã đồng bộ"
-                            : lang === "en" ? "Config: Pending ACK" : "Cấu hình: Chờ máy xác nhận"}
+                            ? lang === "en" ? "Synced" : "Đã đồng bộ"
+                            : lang === "en" ? "Pending ACK" : "Chờ máy xác nhận"}
                     </span>
+
+                    <button type="button" onClick={() => void loadMachineData()} className={styles.restartBtn}>
+                        <RefreshCw size={14} color="#D4AF37" />
+                        <span>{lang === "en" ? "Refresh" : "Làm mới"}</span>
+                    </button>
 
                     <button type="button" onClick={handleToggleLanguage} className={styles.restartBtn}>
                         <Globe size={14} color="#D4AF37" />
                         <span>{lang === "en" ? "EN" : "VI"}</span>
                     </button>
 
-                    <button type="button" onClick={() => router.push(`/kiosk/${encodeURIComponent(canonicalCode)}`)} className={styles.restartBtn}>
+                    <button type="button" onClick={() => router.push(`/kiosk/${encodeURIComponent(canonicalCode || rawId)}`)} className={styles.restartBtn}>
                         <Smartphone size={14} color="#34D399" />
                         <span>{lang === "en" ? "Kiosk Screen" : "Màn hình Kiosk"}</span>
                     </button>
@@ -486,18 +340,17 @@ export default function MachineDetailPage() {
             </div>
 
             {machineApiError && (
-                <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem" }}>
-                    {machineApiError}
-                    <button type="button" onClick={loadMachineData} className={styles.restartBtn} style={{ marginLeft: "0.75rem" }}>
-                        {lang === "en" ? "Retry" : "Thử lại"}
+                <div role="alert" style={{ color: "#FCA5A5", padding: "0.75rem 1rem", background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.35)", borderRadius: "10px", marginBottom: "1rem", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <span>{machineApiError}</span>
+                    <button type="button" onClick={() => void loadMachineData()} className={styles.restartBtn}>
+                        <RefreshCw size={13} /> {lang === "en" ? "Retry" : "Thử lại"}
                     </button>
                 </div>
             )}
-            {!machineApiError && (
-                <p style={{ color: "#94A3B8", padding: "0.5rem 0" }}>
-                    {lang === "en"
-                        ? "Read-only API integration: bottle levels, capacities, device logs, address and control commands are not included in the current machine/slot responses."
-                        : "API máy/khe hiện chỉ đọc: chưa có lượng bình, dung tích, log thiết bị, địa chỉ và lệnh điều khiển."}
+
+            {isLoading && (
+                <p role="status" style={{ color: "#CBD5E1", padding: "0.5rem 0" }}>
+                    {lang === "en" ? "Loading machine details…" : "Đang tải thông tin máy…"}
                 </p>
             )}
 
@@ -598,84 +451,96 @@ export default function MachineDetailPage() {
                 </div>
             </div>
 
-            {/* 4 KHOANG CHỨA */}
+            {/* KHOANG CHỨA NƯỚC HOA */}
             <div className={styles.card}>
-                <h2 className={styles.cardTitle}><Droplets size={16} color="#D4AF37" />{lang === "en" ? "4 Fragrance Slots" : "4 Khoang nước hoa"}</h2>
-                <div className={styles.slotsGrid}>
-                    {slots.map((slot) => {
-                        const pct = slot.remainingVolumeMl !== null && slot.capacityMl
-                            ? Math.round((slot.remainingVolumeMl / slot.capacityMl) * 100)
-                            : null;
-                        const isLow = slot.remainingVolumeMl !== null && slot.remainingVolumeMl <= slot.thresholdMl;
-                        return (
-                            <div key={slot.slotNumber} className={styles.slotCard}>
-                                <div>
-                                    <div className={styles.slotHeader}>
-                                        <span className={styles.slotNumberTag}>{lang === "en" ? `Slot 0${slot.slotNumber}` : `Khoang 0${slot.slotNumber}`}</span>
-                                        <span style={{ fontSize: "0.72rem", fontWeight: 700, color: slot.enabled ? "#34D399" : "#F87171" }}>
-                                            {slot.enabled ? (lang === "en" ? "Active" : "Mở") : (lang === "en" ? "Locked" : "Khóa")}
-                                        </span>
-                                    </div>
-                                    <div style={{ fontSize: "0.74rem", color: "#D4AF37", fontWeight: 700 }}>{slot.brand}</div>
-                                    <h3 style={{ margin: "0.15rem 0", fontSize: "0.98rem", color: "#FFF" }}>{slot.productName}</h3>
-                                    <div style={{ fontSize: "0.76rem", color: "#94A3B8" }}>
-                                        {slot.pricePerSpray.toLocaleString("vi-VN")} VND • {slot.sprayDurationMs}ms
-                                    </div>
-                                    <div className={styles.progressBarContainer}>
-                                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", marginBottom: "0.3rem" }}>
-                                            <span style={{ color: "#94A3B8" }}>{lang === "en" ? "Remaining" : "Còn lại"}</span>
-                                            <strong style={{ color: isLow ? "#F87171" : "#34D399" }}>
-                                                {pct === null ? "—" : `${slot.remainingVolumeMl}ml / ${slot.capacityMl}ml (${pct}%)`}
-                                            </strong>
+                <h2 className={styles.cardTitle}>
+                    <Droplets size={16} color="#D4AF37" />
+                    {lang === "en" ? `Fragrance Slots (${slots.length})` : `Khoang nước hoa (${slots.length})`}
+                </h2>
+                {slots.length === 0 && !isLoading ? (
+                    <p style={{ color: "#94A3B8", fontSize: "0.86rem" }}>
+                        {lang === "en" ? "No fragrance slots configured for this machine." : "Chưa có khoang nước hoa nào được cấu hình cho máy này."}
+                    </p>
+                ) : (
+                    <div className={styles.slotsGrid}>
+                        {slots.map((slot) => {
+                            const pct =
+                                slot.remainingVolumeMl !== null && slot.capacityMl
+                                    ? Math.round((slot.remainingVolumeMl / slot.capacityMl) * 100)
+                                    : null;
+                            const isLow = slot.remainingVolumeMl !== null && slot.remainingVolumeMl <= slot.thresholdMl;
+                            return (
+                                <div key={slot.slotNumber} className={styles.slotCard}>
+                                    <div>
+                                        <div className={styles.slotHeader}>
+                                            <span className={styles.slotNumberTag}>{lang === "en" ? `Slot 0${slot.slotNumber}` : `Khoang 0${slot.slotNumber}`}</span>
+                                            <span style={{ fontSize: "0.72rem", fontWeight: 700, color: slot.enabled ? "#34D399" : "#F87171" }}>
+                                                {slot.enabled ? (lang === "en" ? "Active" : "Mở") : (lang === "en" ? "Locked" : "Khóa")}
+                                            </span>
                                         </div>
-                                        <div className={styles.progressBarTrack}>
-                                            <div style={{ width: `${pct ?? 0}%`, height: "100%", background: isLow ? "#F87171" : "#34D399" }} />
+                                        <div style={{ fontSize: "0.74rem", color: "#D4AF37", fontWeight: 700 }}>{slot.brand}</div>
+                                        <h3 style={{ margin: "0.15rem 0", fontSize: "0.98rem", color: "#FFF" }}>{slot.productName}</h3>
+                                        <div style={{ fontSize: "0.76rem", color: "#94A3B8" }}>
+                                            {slot.pricePerSpray.toLocaleString("vi-VN")} VND • {slot.sprayDurationMs}ms
+                                        </div>
+                                        <div className={styles.progressBarContainer}>
+                                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", marginBottom: "0.3rem" }}>
+                                                <span style={{ color: "#94A3B8" }}>{lang === "en" ? "Low-Stock Alert" : "Ngưỡng cảnh báo"}</span>
+                                                <strong style={{ color: isLow ? "#F87171" : "#34D399" }}>
+                                                    {pct === null
+                                                        ? `${slot.thresholdMl} ml • ${slot.status}`
+                                                        : `${slot.remainingVolumeMl}ml / ${slot.capacityMl}ml (${pct}%)`}
+                                                </strong>
+                                            </div>
+                                            <div className={styles.progressBarTrack}>
+                                                <div style={{ width: `${pct ?? (slot.enabled ? 100 : 0)}%`, height: "100%", background: isLow ? "#F87171" : "#34D399" }} />
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
 
-                                {(canAssignSlot || canDiagnosticSpray || canRefillSlot || canOperateMachine) && (
-                                    <div className={styles.slotActionGrid}>
-                                        {canAssignSlot && (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setSelectedSlotForAssign(slot);
-                                                    setAssignPerfumeName(slot.productName);
-                                                    setAssignPrice(slot.pricePerSpray);
-                                                    setAssignDurationMs(slot.sprayDurationMs);
-                                                    setAssignThresholdMl(slot.thresholdMl);
-                                                    setActiveModal("ASSIGN_SLOT");
-                                                }}
-                                                className={styles.toggleSlotBtn}
-                                                style={{ background: "rgba(212,175,55,0.14)", color: "#F5E6AD" }}
-                                            >
-                                                {lang === "en" ? "Assign" : "Đổi mùi"}
-                                            </button>
-                                        )}
-                                        {canDiagnosticSpray && (
-                                            <button type="button" onClick={() => handleDiagnosticSpray(slot.slotNumber)} className={styles.toggleSlotBtn} style={{ background: "#181D2C", color: "#FFF" }}>
-                                                <Zap size={12} color="#D4AF37" />
-                                                <span>{lang === "en" ? "Diag Spray" : "Xịt thử"}</span>
-                                            </button>
-                                        )}
-                                        {canRefillSlot && (
-                                            <button type="button" onClick={() => handleQuickRefillSlot(slot.slotNumber)} className={styles.toggleSlotBtn} style={{ background: "rgba(52,211,153,0.14)", color: "#34D399" }}>
-                                                <Droplets size={12} />
-                                                <span>{lang === "en" ? "Refill" : "Nạp 100%"}</span>
-                                            </button>
-                                        )}
-                                        {canOperateMachine && (
-                                            <button type="button" onClick={() => handleToggleSlotLock(slot.slotNumber)} className={styles.toggleSlotBtn} style={{ background: "#181D2C", color: slot.enabled ? "#F87171" : "#34D399" }}>
-                                                {slot.enabled ? (lang === "en" ? "Lock" : "Khóa") : (lang === "en" ? "Unlock" : "Mở")}
-                                            </button>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })}
-                </div>
+                                    {(canAssignSlot || canDiagnosticSpray || canRefillSlot || canOperateMachine) && (
+                                        <div className={styles.slotActionGrid}>
+                                            {canAssignSlot && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedSlotForAssign(slot);
+                                                        setAssignPerfumeName(slot.productName);
+                                                        setAssignPrice(slot.pricePerSpray);
+                                                        setAssignDurationMs(slot.sprayDurationMs);
+                                                        setAssignThresholdMl(slot.thresholdMl);
+                                                        setActiveModal("ASSIGN_SLOT");
+                                                    }}
+                                                    className={styles.toggleSlotBtn}
+                                                    style={{ background: "rgba(212,175,55,0.14)", color: "#F5E6AD" }}
+                                                >
+                                                    {lang === "en" ? "Assign" : "Đổi mùi"}
+                                                </button>
+                                            )}
+                                            {canDiagnosticSpray && (
+                                                <button type="button" onClick={() => handleDiagnosticSpray(slot.slotNumber)} className={styles.toggleSlotBtn} style={{ background: "#181D2C", color: "#FFF" }}>
+                                                    <Zap size={12} color="#D4AF37" />
+                                                    <span>{lang === "en" ? "Diag Spray" : "Xịt thử"}</span>
+                                                </button>
+                                            )}
+                                            {canRefillSlot && (
+                                                <button type="button" onClick={() => handleQuickRefillSlot(slot.slotNumber)} className={styles.toggleSlotBtn} style={{ background: "rgba(52,211,153,0.14)", color: "#34D399" }}>
+                                                    <Droplets size={12} />
+                                                    <span>{lang === "en" ? "Refill" : "Nạp 100%"}</span>
+                                                </button>
+                                            )}
+                                            {canOperateMachine && (
+                                                <button type="button" onClick={() => handleToggleSlotLock(slot.slotNumber)} className={styles.toggleSlotBtn} style={{ background: "#181D2C", color: slot.enabled ? "#F87171" : "#34D399" }}>
+                                                    {slot.enabled ? (lang === "en" ? "Lock" : "Khóa") : (lang === "en" ? "Unlock" : "Mở")}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
 
             {/* MODAL KHỞI ĐỘNG LẠI */}
@@ -688,7 +553,7 @@ export default function MachineDetailPage() {
                         </p>
                         <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", marginTop: "1.1rem" }}>
                             <button type="button" onClick={() => setActiveModal(null)} className={styles.cancelBtn}>{lang === "en" ? "Cancel" : "Hủy"}</button>
-                            <button type="button" onClick={() => { setConnectionStatus("ONLINE"); setOperatingMode("ACTIVE"); persistMachineState(slots, "ONLINE", "ACTIVE", "MACHINE_RESTARTED"); setActiveModal(null); showBanner(lang === "en" ? "Restart command sent." : "Đã gửi lệnh khởi động lại."); }} className={styles.confirmBtn}>{lang === "en" ? "Confirm" : "Xác nhận"}</button>
+                            <button type="button" onClick={() => { setActiveModal(null); showBanner(lang === "en" ? "Restart API unavailable." : "API khởi động lại chưa khả dụng.", "error"); }} className={styles.confirmBtn}>{lang === "en" ? "Confirm" : "Xác nhận"}</button>
                         </div>
                     </div>
                 </div>
@@ -733,12 +598,18 @@ export default function MachineDetailPage() {
                             </div>
                         </div>
                         <div style={{ maxHeight: "260px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "1rem" }}>
-                            {filteredLogs.map((l) => (
-                                <div key={l.id} style={{ padding: "0.65rem 0.85rem", borderRadius: "8px", background: "#0B0D14", borderLeft: `3px solid ${l.severity === "CRITICAL" ? "#F87171" : l.severity === "WARNING" ? "#FBBF24" : "#34D399"}`, fontSize: "0.82rem" }}>
-                                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.74rem", color: "#94A3B8" }}><span>{l.type}</span><span>{l.timestamp}</span></div>
-                                    <div style={{ marginTop: "2px" }}>{l.message}</div>
-                                </div>
-                            ))}
+                            {filteredLogs.length === 0 ? (
+                                <p style={{ color: "#94A3B8", fontSize: "0.82rem", textAlign: "center", padding: "1rem 0" }}>
+                                    {lang === "en" ? "No device logs returned by the API." : "Chưa có nhật ký thiết bị từ API."}
+                                </p>
+                            ) : (
+                                filteredLogs.map((l) => (
+                                    <div key={l.id} style={{ padding: "0.65rem 0.85rem", borderRadius: "8px", background: "#0B0D14", borderLeft: `3px solid ${l.severity === "CRITICAL" ? "#F87171" : l.severity === "WARNING" ? "#FBBF24" : "#34D399"}`, fontSize: "0.82rem" }}>
+                                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.74rem", color: "#94A3B8" }}><span>{l.type}</span><span>{l.timestamp}</span></div>
+                                        <div style={{ marginTop: "2px" }}>{l.message}</div>
+                                    </div>
+                                ))
+                            )}
                         </div>
                         <button type="button" onClick={() => setActiveModal(null)} className={styles.confirmBtn} style={{ width: "100%" }}>{lang === "en" ? "Close" : "Đóng"}</button>
                     </div>
@@ -750,7 +621,7 @@ export default function MachineDetailPage() {
                 <div className={styles.modalOverlay} onClick={() => setActiveModal(null)}>
                     <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
                         <h3 style={{ marginTop: 0 }}>{lang === "en" ? "Edit Venue" : "Sửa địa điểm"}</h3>
-                        <form onSubmit={(e) => { e.preventDefault(); persistMachineState(slots, connectionStatus, operatingMode, "VENUE_UPDATED"); setActiveModal(null); showBanner(lang === "en" ? "Venue updated." : "Đã cập nhật địa điểm."); }}>
+                        <form onSubmit={(e) => { e.preventDefault(); setActiveModal(null); showBanner(lang === "en" ? "Venue update API unavailable." : "API cập nhật địa điểm chưa khả dụng.", "error"); }}>
                             <div style={{ marginBottom: "0.85rem" }}>
                                 <label style={{ display: "block", fontSize: "0.78rem", color: "#CBD5E1", marginBottom: "0.3rem" }}>{lang === "en" ? "Venue Name" : "Tên địa điểm"}</label>
                                 <input type="text" required value={locationName} onChange={(e) => setLocationName(e.target.value)} className={styles.inputField} />
