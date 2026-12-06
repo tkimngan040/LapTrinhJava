@@ -13,4 +13,10 @@ public interface InventoryBottleRepository extends JpaRepository<InventoryBottle
     Optional<InventoryBottle> findBySlotId(Long slotId);
 
     List<InventoryBottle> findByBrandId(Long brandId);
+
+    List<InventoryBottle> findByBrandIdOrderByBottleIdDesc(Long brandId);
+
+    List<InventoryBottle> findAllByOrderByBottleIdDesc();
+
+    List<InventoryBottle> findBySlotIdIn(List<Long> slotIds);
 }

@@ -9,5 +9,7 @@ public interface MaintenanceTicketRepository extends JpaRepository<MaintenanceTi
 
     List<MaintenanceTicket> findByBrandIdOrderByCreatedAtDesc(Long brandId);
 
+    List<MaintenanceTicket> findAllByOrderByCreatedAtDesc();
+
     List<MaintenanceTicket> findByMachineIdAndStatusNot(Long machineId, String status);
 }

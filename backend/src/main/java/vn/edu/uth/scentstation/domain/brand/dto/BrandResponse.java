@@ -5,7 +5,11 @@ import vn.edu.uth.scentstation.domain.brand.entity.Brand;
 import java.time.Instant;
 
 public record BrandResponse(
+<<<<<<< HEAD
         Long id,
+=======
+        Long brandId,
+>>>>>>> rewrite-main
         String name,
         String logoUrl,
         String description,

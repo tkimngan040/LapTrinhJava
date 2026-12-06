@@ -1,75 +1,52 @@
-import { api } from "@/lib/api";
-
-export type UserStatus = "ACTIVE" | "LOCKED" | "DISABLED";
-
-export type RoleCode = "PSA" | "BA" | "OM" | "TE" | "IS" | "VW";
+import {
+  apiGet,
+  apiPost,
+  clearStoredToken,
+  setStoredToken,
+} from "@/lib/api";
 
 export interface UserProfile {
-    id: number;
-    fullName: string;
-    email: string;
-    brandId: number | null;
-    status: UserStatus;
-    tokenVersion: number;
-    roles: string[];
-    createdAt: string | null;
+  userId: number;
+  brandId: number | null;
+  email: string;
+  fullName: string;
+  status: string;
+  tokenVersion: number;
+  createdAt: string;
+  roles: string[];
 }
 
-export interface LoginResponse {
-    token: string;
-    user: UserProfile;
+export interface LoginPayload {
+  email: string;
+  password: string;
 }
 
-const ROLE_NAME_TO_CODE: Record<string, RoleCode> = {
-    PLATFORM_SUPER_ADMIN: "PSA",
-    BRAND_ADMIN: "BA",
-    OPERATIONS_MANAGER: "OM",
-    TECHNICIAN: "TE",
-    INVENTORY_STAFF: "IS",
-    VIEWER: "VW",
-};
-
-export function toRoleCode(roles: string[]): RoleCode {
-    for (const role of roles) {
-        const mapped = ROLE_NAME_TO_CODE[role];
-        if (mapped) {
-            return mapped;
-        }
-    }
-    return "VW";
+export interface LoginResult {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: UserProfile;
 }
 
-export async function login(
-    username: string,
-    password: string,
-): Promise<LoginResponse> {
-    const response = await api<LoginResponse>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-    });
-
-    if (typeof window !== "undefined") {
-        sessionStorage.setItem("scentstation-token", response.token);
-        sessionStorage.setItem("scentstation-user", JSON.stringify(response.user));
-    }
-
-    return response;
-}
-
-export async function getMe(token?: string): Promise<UserProfile> {
-    return api<UserProfile>("/api/auth/me", {
-        method: "GET",
-        token,
-    });
+export async function login(payload: LoginPayload): Promise<LoginResult> {
+  const result = await apiPost<LoginResult>("/api/auth/login", payload, {
+    skipAuth: true,
+  });
+  setStoredToken(result.accessToken);
+  return result;
 }
 
 export async function logout(): Promise<void> {
-    try {
-        await api<void>("/api/auth/logout", { method: "POST" });
-    } finally {
-        if (typeof window !== "undefined") {
-            sessionStorage.removeItem("scentstation-token");
-            sessionStorage.removeItem("scentstation-user");
-        }
-    }
+  try {
+    await apiPost<void>("/api/auth/logout");
+  } finally {
+    clearStoredToken();
+  }
+}
+
+export function getMe(signal?: AbortSignal): Promise<UserProfile> {
+  return apiGet<UserProfile>("/api/auth/me", {
+    cache: "no-store",
+    signal,
+  });
 }

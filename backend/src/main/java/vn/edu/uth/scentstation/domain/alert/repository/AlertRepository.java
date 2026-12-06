@@ -10,7 +10,11 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 
     List<Alert> findByBrandIdOrderByCreatedAtDesc(Long brandId);
 
+    List<Alert> findAllByOrderByCreatedAtDesc();
+
     List<Alert> findByMachineIdOrderByCreatedAtDesc(Long machineId);
 
     Optional<Alert> findByIncidentKeyAndStatusNot(String incidentKey, String status);
+
+    Optional<Alert> findByIncidentKey(String incidentKey);
 }

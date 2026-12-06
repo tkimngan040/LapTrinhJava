@@ -1,160 +1,96 @@
-import { api } from "@/lib/api";
+import { apiGet, apiPatch, apiPost, apiPut } from "@/lib/api";
 import type { UserProfile } from "@/lib/auth-api";
 
 export interface RoleItem {
-    id: number;
-    roleName: string;
-    description: string | null;
+  roleId: number;
+  roleName: string;
+  description: string | null;
 }
 
 export interface CreateUserPayload {
-    brandId?: number | null;
-    email: string;
-    fullName: string;
-    password: string;
-    roles: string[];
-}
-
-export interface CreateBrandAdminPayload {
-    brandId: number;
-    email: string;
-    fullName: string;
-    password: string;
+  brandId: number | null;
+  email: string;
+  password: string;
+  fullName: string;
+  roles: string[];
 }
 
 export interface UpdateUserPayload {
-    email: string;
-    fullName: string;
+  fullName: string;
+  email?: string;
 }
 
 export interface ChangePasswordPayload {
-    currentPassword?: string;
-    password?: string;
-    newPassword?: string;
+  currentPassword?: string;
+  newPassword: string;
 }
 
-export async function listUsers(
-    brandId?: number,
-    token?: string,
+export function listUsers(
+  brandId?: number,
+  signal?: AbortSignal
 ): Promise<UserProfile[]> {
-    const query = brandId !== undefined ? `?brandId=${brandId}` : "";
-    return api<UserProfile[]>(`/api/users${query}`, {
-        method: "GET",
-        token,
-    });
+  const query = brandId !== undefined ? `?brandId=${encodeURIComponent(brandId)}` : "";
+  return apiGet<UserProfile[]>(`/api/users${query}`, {
+    cache: "no-store",
+    signal,
+  });
 }
 
-export async function getUser(
-    userId: number,
-    token?: string,
+export function getUser(userId: number, signal?: AbortSignal): Promise<UserProfile> {
+  return apiGet<UserProfile>(`/api/users/${userId}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function createUser(payload: CreateUserPayload): Promise<UserProfile> {
+  return apiPost<UserProfile>("/api/users", payload);
+}
+
+export function createBrandAdmin(payload: CreateUserPayload): Promise<UserProfile> {
+  return apiPost<UserProfile>("/api/users/brand-admin", payload);
+}
+
+export function updateUser(
+  userId: number,
+  payload: UpdateUserPayload
 ): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}`, {
-        method: "GET",
-        token,
-    });
+  return apiPut<UserProfile>(`/api/users/${userId}`, payload);
 }
 
-export async function createUser(
-    payload: CreateUserPayload,
-    token?: string,
+export function lockUser(userId: number): Promise<UserProfile> {
+  return apiPatch<UserProfile>(`/api/users/${userId}/lock`);
+}
+
+export function unlockUser(userId: number): Promise<UserProfile> {
+  return apiPatch<UserProfile>(`/api/users/${userId}/unlock`);
+}
+
+export function activateUser(userId: number): Promise<UserProfile> {
+  return apiPatch<UserProfile>(`/api/users/${userId}/activate`);
+}
+
+export function deactivateUser(userId: number): Promise<UserProfile> {
+  return apiPatch<UserProfile>(`/api/users/${userId}/deactivate`);
+}
+
+export function changePassword(
+  userId: number,
+  payload: ChangePasswordPayload
+): Promise<void> {
+  return apiPatch<void>(`/api/users/${userId}/password`, payload);
+}
+
+export function assignUserRoles(
+  userId: number,
+  roles: string[]
 ): Promise<UserProfile> {
-    return api<UserProfile>("/api/users", {
-        method: "POST",
-        body: JSON.stringify(payload),
-        token,
-    });
+  return apiPatch<UserProfile>(`/api/users/${userId}/roles`, { roles });
 }
 
-export async function createBrandAdmin(
-    payload: CreateBrandAdminPayload,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>("/api/users/brand-admin", {
-        method: "POST",
-        body: JSON.stringify(payload),
-        token,
-    });
-}
-
-export async function updateUser(
-    userId: number,
-    payload: UpdateUserPayload,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-        token,
-    });
-}
-
-export async function lockUser(
-    userId: number,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}/lock`, {
-        method: "PATCH",
-        token,
-    });
-}
-
-export async function unlockUser(
-    userId: number,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}/unlock`, {
-        method: "PATCH",
-        token,
-    });
-}
-
-export async function activateUser(
-    userId: number,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}/activate`, {
-        method: "PATCH",
-        token,
-    });
-}
-
-export async function deactivateUser(
-    userId: number,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}/deactivate`, {
-        method: "PATCH",
-        token,
-    });
-}
-
-export async function changePassword(
-    userId: number,
-    payload: ChangePasswordPayload,
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}/password`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-        token,
-    });
-}
-
-export async function updateUserRoles(
-    userId: number,
-    roles: string[],
-    token?: string,
-): Promise<UserProfile> {
-    return api<UserProfile>(`/api/users/${userId}/roles`, {
-        method: "PATCH",
-        body: JSON.stringify({ roles }),
-        token,
-    });
-}
-
-export async function listRoles(token?: string): Promise<RoleItem[]> {
-    return api<RoleItem[]>("/api/roles", {
-        method: "GET",
-        token,
-    });
+export function listRoles(signal?: AbortSignal): Promise<RoleItem[]> {
+  return apiGet<RoleItem[]>("/api/roles", {
+    cache: "no-store",
+    signal,
+  });
 }

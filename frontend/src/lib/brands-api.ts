@@ -1,78 +1,55 @@
-import { api } from "@/lib/api";
-
-export type BrandStatus = "ACTIVE" | "SUSPENDED";
+import { apiGet, apiPatch, apiPost, apiPut } from "@/lib/api";
 
 export interface BrandItem {
-    id: number;
-    name: string;
-    logoUrl: string | null;
-    description: string | null;
-    status: BrandStatus;
-    createdAt: string | null;
+  brandId: number;
+  name: string;
+  logoUrl: string | null;
+  description: string | null;
+  status: "ACTIVE" | "SUSPENDED" | string;
+  createdAt: string;
 }
 
-export interface BrandPayload {
-    name: string;
-    logoUrl?: string | null;
-    description?: string | null;
+export interface CreateBrandPayload {
+  name: string;
+  logoUrl?: string | null;
+  description?: string | null;
 }
 
-export async function listBrands(token?: string): Promise<BrandItem[]> {
-    return api<BrandItem[]>("/api/brands", {
-        method: "GET",
-        token,
-    });
+export interface UpdateBrandPayload {
+  name: string;
+  logoUrl?: string | null;
+  description?: string | null;
 }
 
-export async function getBrand(
-    brandId: number,
-    token?: string,
+export function listBrands(signal?: AbortSignal): Promise<BrandItem[]> {
+  return apiGet<BrandItem[]>("/api/brands", {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function getBrand(brandId: number, signal?: AbortSignal): Promise<BrandItem> {
+  return apiGet<BrandItem>(`/api/brands/${brandId}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function createBrand(payload: CreateBrandPayload): Promise<BrandItem> {
+  return apiPost<BrandItem>("/api/brands", payload);
+}
+
+export function updateBrand(
+  brandId: number,
+  payload: UpdateBrandPayload
 ): Promise<BrandItem> {
-    return api<BrandItem>(`/api/brands/${brandId}`, {
-        method: "GET",
-        token,
-    });
+  return apiPut<BrandItem>(`/api/brands/${brandId}`, payload);
 }
 
-export async function createBrand(
-    payload: BrandPayload,
-    token?: string,
-): Promise<BrandItem> {
-    return api<BrandItem>("/api/brands", {
-        method: "POST",
-        body: JSON.stringify(payload),
-        token,
-    });
+export function activateBrand(brandId: number): Promise<BrandItem> {
+  return apiPatch<BrandItem>(`/api/brands/${brandId}/activate`);
 }
 
-export async function updateBrand(
-    brandId: number,
-    payload: BrandPayload,
-    token?: string,
-): Promise<BrandItem> {
-    return api<BrandItem>(`/api/brands/${brandId}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-        token,
-    });
-}
-
-export async function activateBrand(
-    brandId: number,
-    token?: string,
-): Promise<BrandItem> {
-    return api<BrandItem>(`/api/brands/${brandId}/activate`, {
-        method: "PATCH",
-        token,
-    });
-}
-
-export async function suspendBrand(
-    brandId: number,
-    token?: string,
-): Promise<BrandItem> {
-    return api<BrandItem>(`/api/brands/${brandId}/suspend`, {
-        method: "PATCH",
-        token,
-    });
+export function suspendBrand(brandId: number): Promise<BrandItem> {
+  return apiPatch<BrandItem>(`/api/brands/${brandId}/suspend`);
 }
