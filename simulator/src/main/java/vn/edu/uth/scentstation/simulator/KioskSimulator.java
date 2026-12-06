@@ -72,7 +72,13 @@ public final class KioskSimulator implements MqttCallbackExtended {
 
         String deviceId = options.getOrDefault("device", "KIOSK-001");
         String broker = options.getOrDefault("broker", "tcp://localhost:1883");
-        String secret = options.getOrDefault("secret", "dev-command-signing-secret");
+        // Must match app.mqtt.command-secret in the backend
+        // (application.yml). When the two differ, every command fails
+        // signature verification, the device refuses to actuate, and the
+        // order lands in UNCERTAIN with nothing in the log naming the
+        // cause. CommandSignerTest.backendAndSimulatorShareTheSameDevelopmentSecret
+        // fails if these drift apart again.
+        String secret = options.getOrDefault("secret", "dev-only-command-signing-secret");
         int slots = Integer.parseInt(options.getOrDefault("slots", "4"));
         int volume = Integer.parseInt(options.getOrDefault("volume", "100"));
 
