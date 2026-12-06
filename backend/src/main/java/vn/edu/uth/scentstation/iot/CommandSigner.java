@@ -16,7 +16,7 @@ import java.util.Map;
  * bytes. A device that cannot reproduce the signature must refuse the command
  * and never actuate (Report section 2.9.3 step 8).
  *
- * <p><strong>Duplicated in the simulator project; the two copies must stay
+ * <p><strong>Duplicated from the backend project; the two copies must stay
  * identical.</strong>
  *
  * <p>Plain Java on purpose: no Spring, no JSON library. That makes it trivial

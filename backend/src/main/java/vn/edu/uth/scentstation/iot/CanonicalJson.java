@@ -11,7 +11,7 @@ import java.util.TreeMap;
  * key order follows insertion or reflection, and one extra space makes the
  * signature fail. Hence this deliberately small, deliberately strict writer.
  *
- * <p><strong>This file is duplicated in the simulator project and the two
+ * <p><strong>This file is duplicated from the backend project and the two
  * copies must stay identical.</strong> Changing one without the other breaks
  * every signature, and the symptom (every command rejected) points nowhere
  * near the cause.

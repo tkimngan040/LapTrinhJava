@@ -4,15 +4,11 @@ spring:
 
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/scentstation}
-    username: ${DB_USER:scent}
+    username: ${DB_USERNAME:scent}
     password: ${DB_PASSWORD:scent}
 
   jpa:
     hibernate:
-      # Flyway owns the schema. 'validate' makes the application refuse to start
-      # when an entity no longer matches its table, which catches drift early.
-      # 'update' is never used: it cannot create the partial unique indexes that
-      # carry BR2, BR6, NFR3.3 and NFR3.4 (Report section 2.7.4).
       ddl-auto: validate
     open-in-view: false
     properties:
@@ -32,8 +28,6 @@ management:
   endpoints:
     web:
       exposure:
-        # Health only. Nothing else is exposed, because the chain lets this
-        # path through without a token.
         include: health
   endpoint:
     health:
@@ -41,44 +35,32 @@ management:
 
 server:
   port: ${SERVER_PORT:8080}
-  error:
-    include-message: always
 
 logging:
   level:
     vn.edu.uth.scentstation: DEBUG
 
 scentstation:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
   security:
-    # Development secret only. In any shared deployment this comes from the
-    # JWT_SECRET environment variable and never from this file.
-    jwt-secret: ${JWT_SECRET:change-me-this-development-secret-is-at-least-32-bytes-long}
-    jwt-ttl-minutes: ${JWT_TTL_MINUTES:480}
+    jwt-secret: ${JWT_SECRET:change-me-local-dev-jwt-secret-at-least-32-bytes}
+    jwt-expiration-seconds: ${JWT_EXPIRATION_SECONDS:28800}
 
   order:
-    # How long an unpaid order stays PENDING before it expires (FR3.9).
-    ttl-seconds: 180
+    ttl-seconds: ${ORDER_TTL_SECONDS:180}
 
   payment:
-    # Shared secret the simulated payment provider signs its webhook with (FR3.7).
-    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:dev-payment-webhook-secret}
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:dev-only-payment-webhook-secret}
 
   dispensing:
-    # Millilitres one confirmed spray takes out of the bottle. The value in
-    # force is stamped onto every command, so changing it does not rewrite
-    # what an earlier spray was recorded as having used.
-    dose-ml: 1
-    # Command validity window in seconds (Report section 2.9.3 step 6, BR7).
-    command-ttl-seconds: 30
-    # How long to wait for a device result before an order becomes UNCERTAIN
-    # (BR14, NFR4.5). Must be comfortably longer than command-ttl-seconds.
-    result-timeout-seconds: 60
+    dose-ml: ${DISPENSING_DOSE_ML:1}
+    command-ttl-seconds: ${DISPENSING_COMMAND_TTL_SECONDS:30}
+    result-timeout-seconds: ${DISPENSING_RESULT_TIMEOUT_SECONDS:60}
 
   mqtt:
-    broker-url: ${MQTT_URL:tcp://localhost:1883}
-    client-id: scentstation-backend
-    # Shared secret used for the HMAC-SHA256 command signature (NFR2.6).
-    # The simulator must be started with the same value.
-    command-secret: ${MQTT_COMMAND_SECRET:dev-command-signing-secret}
-    # A machine is marked OFFLINE when no heartbeat arrives within this window (FR5.2).
-    heartbeat-timeout-seconds: 45
+    broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}
+    client-id: ${MQTT_CLIENT_ID:scentstation-backend}
+    command-secret: ${MQTT_COMMAND_SECRET:dev-only-command-signing-secret}
+    heartbeat-timeout-seconds: ${MQTT_HEARTBEAT_TIMEOUT_SECONDS:45}

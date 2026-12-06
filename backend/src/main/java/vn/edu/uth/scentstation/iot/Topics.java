@@ -5,7 +5,7 @@ package vn.edu.uth.scentstation.iot;
  * between the backend and the device, so they live in one constant each and
  * are never typed out anywhere else.
  *
- * <p><strong>Duplicated in the simulator project; the two copies must stay
+ * <p><strong>Duplicated from the backend project; the two copies must stay
  * identical.</strong>
  *
  * <p>Why {@code ack} and {@code result} are separate topics, which is the
