@@ -10,4 +10,8 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
     List<Incident> findByMachineId(Long machineId);
 
     List<Incident> findByOrderId(Long orderId);
+
+    List<Incident> findByBrandIdOrderByCreatedAtDesc(Long brandId);
+
+    List<Incident> findAllByOrderByCreatedAtDesc();
 }

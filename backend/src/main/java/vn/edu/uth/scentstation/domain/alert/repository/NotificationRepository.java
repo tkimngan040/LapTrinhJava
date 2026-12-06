@@ -8,4 +8,10 @@ import java.util.List;
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
     List<Notification> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, String status);
+
+    List<Notification> findByUserIdOrderByCreatedAtDesc(Long userId);
+
+    List<Notification> findByBrandIdOrderByCreatedAtDesc(Long brandId);
+
+    List<Notification> findAllByOrderByCreatedAtDesc();
 }

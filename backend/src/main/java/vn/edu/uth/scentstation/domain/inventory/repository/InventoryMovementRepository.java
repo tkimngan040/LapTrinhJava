@@ -10,4 +10,8 @@ public interface InventoryMovementRepository extends JpaRepository<InventoryMove
     List<InventoryMovement> findByBottleIdOrderByCreatedAtDesc(Long bottleId);
 
     List<InventoryMovement> findByBrandIdOrderByCreatedAtDesc(Long brandId);
+
+    List<InventoryMovement> findAllByOrderByCreatedAtDesc();
+
+    boolean existsByCommandId(Long commandId);
 }

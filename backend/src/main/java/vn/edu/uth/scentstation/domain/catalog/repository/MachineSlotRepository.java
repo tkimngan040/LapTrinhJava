@@ -11,4 +11,6 @@ public interface MachineSlotRepository extends JpaRepository<MachineSlot, Long> 
     List<MachineSlot> findByMachineIdOrderBySlotNumberAsc(Long machineId);
 
     Optional<MachineSlot> findByMachineIdAndSlotNumber(Long machineId, Integer slotNumber);
+
+    Optional<MachineSlot> findBySlotIdAndMachineId(Long slotId, Long machineId);
 }

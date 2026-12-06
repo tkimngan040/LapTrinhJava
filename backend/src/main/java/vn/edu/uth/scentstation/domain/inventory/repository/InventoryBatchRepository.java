@@ -10,5 +10,9 @@ public interface InventoryBatchRepository extends JpaRepository<InventoryBatch, 
 
     List<InventoryBatch> findByBrandId(Long brandId);
 
+    List<InventoryBatch> findByBrandIdOrderByReceivedDateDescBatchIdDesc(Long brandId);
+
+    List<InventoryBatch> findAllByOrderByReceivedDateDescBatchIdDesc();
+
     Optional<InventoryBatch> findByBrandIdAndBatchNumber(Long brandId, String batchNumber);
 }
