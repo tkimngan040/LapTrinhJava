@@ -1,0 +1,3193 @@
+openapi: 3.0.3
+info:
+  title: ScentStation API (Rewrite Baseline)
+  version: 2.0.0-mvp
+  description: |
+    Canonical REST API specification for the ScentStation rewrite.
+    Conventions:
+    - JSON property names use `camelCase`.
+    - Timestamps are ISO-8601 UTC (`2026-12-06T10:30:00Z`).
+    - Monetary amounts are JSON numbers (`BigDecimal` in Java, 2 decimal places where NUMERIC in DB, integer VND in refund/price-change commands).
+    - Cross-tenant lookups return `404` rather than `403` to prevent tenant enumeration (BR13).
+    - Legacy endpoints `POST /api/review/orders/{id}/resolve` and `POST /api/review/orders/{id}/refund` are permanently retired and excluded from this contract.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development backend
+
+tags:
+  - name: Health & Foundation
+  - name: Auth
+  - name: Kiosk
+  - name: Payment Webhook
+  - name: Users
+  - name: Brands
+  - name: Products
+  - name: Machines & Slots
+  - name: Inventory
+  - name: Alerts
+  - name: Maintenance
+  - name: Review & Refunds
+  - name: Audit
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ==================== HEALTH & FOUNDATION ====================
+  /actuator/health:
+    get:
+      tags: [Health & Foundation]
+      summary: Application health probe
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: UP
+        '503':
+          description: Service is unhealthy
+
+  /api/foundation/info:
+    get:
+      tags: [Health & Foundation]
+      summary: Backend foundation metadata (version, active profile, schema status)
+      security: []
+      responses:
+        '200':
+          description: Foundation info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: string
+                    example: scentstation-backend
+                  version:
+                    type: string
+                    example: 2.0.0-SNAPSHOT
+                  status:
+                    type: string
+                    example: READY
+
+  # ==================== AUTH ====================
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate staff user and issue Bearer JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke active tokens for the current user (increments token_version)
+      responses:
+        '204':
+          description: Logged out and tokens revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Return current authenticated user profile and roles
+      responses:
+        '200':
+          description: Current user summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ==================== KIOSK ====================
+  /api/kiosk/machines/{deviceId}/menu:
+    get:
+      tags: [Kiosk]
+      summary: Fetch kiosk machine menu and slot availability
+      security: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: KIOSK-001
+      responses:
+        '200':
+          description: Machine menu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KioskMenuResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/kiosk/orders:
+    post:
+      tags: [Kiosk]
+      summary: Create a pending kiosk order and QR payment payload
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateKioskOrderRequest'
+      responses:
+        '201':
+          description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KioskOrderResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/kiosk/orders/{orderId}/status:
+    get:
+      tags: [Kiosk]
+      summary: Poll current order status from the kiosk
+      security: []
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Current order status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KioskOrderStatusResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/kiosk/orders/{orderId}/cancel:
+    post:
+      tags: [Kiosk]
+      summary: Cancel a pending unpaid kiosk order
+      security: []
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Order cancelled
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== PAYMENT WEBHOOK ====================
+  /api/payments/webhook:
+    post:
+      tags: [Payment Webhook]
+      summary: Receive HMAC-signed payment confirmation from payment provider
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhookRequest'
+      responses:
+        '200':
+          description: Webhook processed (idempotent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentWebhookResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  # ==================== USERS ====================
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List users in caller's scope (PSA sees all; Brand Admin sees own brand)
+      responses:
+        '200':
+          description: User list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Users]
+      summary: Create a staff user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/users/brand-admin:
+    post:
+      tags: [Users]
+      summary: Create a Brand Admin account (PSA only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBrandAdminRequest'
+      responses:
+        '201':
+          description: Brand Admin created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/users/{id}:
+    get:
+      tags: [Users]
+      summary: Get user detail by ID
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Users]
+      summary: Update user email and full name
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/users/{id}/lock:
+    patch:
+      tags: [Users]
+      summary: Lock user account (status -> LOCKED, revokes tokens)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User locked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/unlock:
+    patch:
+      tags: [Users]
+      summary: Unlock user account (status -> ACTIVE)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User unlocked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/activate:
+    patch:
+      tags: [Users]
+      summary: Activate user account (status -> ACTIVE)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/deactivate:
+    patch:
+      tags: [Users]
+      summary: Deactivate user account (status -> DISABLED, revokes tokens)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: User deactivated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/password:
+    patch:
+      tags: [Users]
+      summary: Reset user password (revokes existing tokens)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '200':
+          description: Password reset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/roles:
+    patch:
+      tags: [Users]
+      summary: Replace user roles (revokes existing tokens)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RolesRequest'
+      responses:
+        '200':
+          description: Roles updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== BRANDS ====================
+  /api/brands:
+    get:
+      tags: [Brands]
+      summary: List all brands (PSA only)
+      responses:
+        '200':
+          description: Brand list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BrandResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Brands]
+      summary: Create a brand (PSA only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrandRequest'
+      responses:
+        '201':
+          description: Brand created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/brands/{id}:
+    put:
+      tags: [Brands]
+      summary: Update brand name (PSA only)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrandRequest'
+      responses:
+        '200':
+          description: Brand updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/brands/{id}/activate:
+    patch:
+      tags: [Brands]
+      summary: Activate brand (status -> ACTIVE, PSA only)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Brand activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrandResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/brands/{id}/suspend:
+    patch:
+      tags: [Brands]
+      summary: Suspend brand (status -> SUSPENDED, PSA only)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Brand suspended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrandResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== PRODUCTS ====================
+  /api/products:
+    get:
+      tags: [Products]
+      summary: List products in caller's brand scope
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ProductStatus'
+        - name: keyword
+          in: query
+          schema:
+            type: string
+        - name: brandId
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Product list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Products]
+      summary: Create a product (PSA, BA, OM)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+      responses:
+        '201':
+          description: Product created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/products/{id}:
+    get:
+      tags: [Products]
+      summary: Get product detail by ID
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Product detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Products]
+      summary: Update product fields (PSA, BA, OM)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+      responses:
+        '200':
+          description: Product updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/products/{id}/status:
+    patch:
+      tags: [Products]
+      summary: Change product lifecycle status (ACTIVE | INACTIVE | DISCONTINUED)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductStatusRequest'
+      responses:
+        '200':
+          description: Product status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/products/{id}/price:
+    patch:
+      tags: [Products]
+      summary: Change product default price (audited as PRODUCT_PRICE_CHANGED)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductPriceRequest'
+      responses:
+        '200':
+          description: Product price updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== MACHINES & SLOTS ====================
+  /api/machines:
+    get:
+      tags: [Machines & Slots]
+      summary: List machines in caller's brand scope
+      responses:
+        '200':
+          description: Machine list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MachineResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Machines & Slots]
+      summary: Register a new machine (PSA, BA, OM)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MachineRequest'
+      responses:
+        '201':
+          description: Machine created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/machines/{id}:
+    get:
+      tags: [Machines & Slots]
+      summary: Get machine details
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Machine detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Machines & Slots]
+      summary: Update machine information (PSA, BA, OM)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MachineRequest'
+      responses:
+        '200':
+          description: Machine updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/machines/{id}/status:
+    patch:
+      tags: [Machines & Slots]
+      summary: Change machine operating status (PSA, BA, OM, TE)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OperatingStatusRequest'
+      responses:
+        '200':
+          description: Operating status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/machines/{machineId}/slots:
+    get:
+      tags: [Machines & Slots]
+      summary: List all slots belonging to a machine
+      parameters:
+        - name: machineId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Slot list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SlotResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/machines/{machineId}/slots/{slotId}:
+    put:
+      tags: [Machines & Slots]
+      summary: Update slot configuration (PSA, BA, OM)
+      parameters:
+        - name: machineId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: slotId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlotRequest'
+      responses:
+        '200':
+          description: Slot updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/machines/{machineId}/slots/{slotId}/status:
+    patch:
+      tags: [Machines & Slots]
+      summary: Change slot status (PSA, BA, OM, TE)
+      parameters:
+        - name: machineId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: slotId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlotStatusRequest'
+      responses:
+        '200':
+          description: Slot status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/slots/{id}/price:
+    patch:
+      tags: [Machines & Slots]
+      summary: Set or clear slot price override (audited as SLOT_PRICE_CHANGED)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlotPriceRequest'
+      responses:
+        '200':
+          description: Slot price updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/slots/{id}/product:
+    patch:
+      tags: [Machines & Slots]
+      summary: Assign an active product to a paused, empty slot (audited as SLOT_PRODUCT_ASSIGNED)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignSlotProductRequest'
+      responses:
+        '200':
+          description: Product assigned to slot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== INVENTORY ====================
+  /api/inventory/batches:
+    get:
+      tags: [Inventory]
+      summary: List inventory batches in scope
+      responses:
+        '200':
+          description: Batch list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BatchResponse'
+    post:
+      tags: [Inventory]
+      summary: Register a new inventory batch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBatchRequest'
+      responses:
+        '201':
+          description: Batch created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/bottles:
+    get:
+      tags: [Inventory]
+      summary: List inventory bottles in scope
+      responses:
+        '200':
+          description: Bottle list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BottleResponse'
+    post:
+      tags: [Inventory]
+      summary: Register a new inventory bottle under a batch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBottleRequest'
+      responses:
+        '201':
+          description: Bottle created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/slots/{id}/service:
+    patch:
+      tags: [Inventory]
+      summary: Pause slot before physical bottle service
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Slot paused for service
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/slots/{id}/install:
+    post:
+      tags: [Inventory]
+      summary: Install an available bottle into a paused empty slot
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstallBottleRequest'
+      responses:
+        '200':
+          description: Bottle installed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/slots/{id}/replace:
+    post:
+      tags: [Inventory]
+      summary: Atomically remove current bottle and install incoming bottle
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstallBottleRequest'
+      responses:
+        '200':
+          description: Incoming bottle installed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/slots/{id}/refill:
+    post:
+      tags: [Inventory]
+      summary: Refill currently installed bottle in a paused slot
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefillRequest'
+      responses:
+        '200':
+          description: Bottle refilled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/slots/{id}/remove:
+    post:
+      tags: [Inventory]
+      summary: Remove currently installed bottle from a paused slot
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Outgoing bottle removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/bottles/{id}/adjust:
+    patch:
+      tags: [Inventory]
+      summary: Manually reconcile remaining bottle volume (PSA, BA, OM; reason required)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustBottleRequest'
+      responses:
+        '200':
+          description: Bottle volume adjusted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/bottles/{id}/status:
+    patch:
+      tags: [Inventory]
+      summary: Record bottle DAMAGED or EXPIRED status with reason
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BottleStatusRequest'
+      responses:
+        '200':
+          description: Bottle status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BottleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/inventory/movements:
+    get:
+      tags: [Inventory]
+      summary: List inventory movements in scope
+      parameters:
+        - name: bottleId
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Movement list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MovementResponse'
+
+  # ==================== ALERTS ====================
+  /api/alerts:
+    get:
+      tags: [Alerts]
+      summary: List alerts in caller's brand scope
+      parameters:
+        - name: activeOnly
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Alert list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AlertResponse'
+
+  /api/alerts/{id}/acknowledge:
+    patch:
+      tags: [Alerts]
+      summary: Acknowledge an active alert
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Alert acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/alerts/{id}/assign:
+    patch:
+      tags: [Alerts]
+      summary: Assign alert (and linked active ticket if critical) to a staff user
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignRequest'
+      responses:
+        '200':
+          description: Alert assigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/alerts/{id}/resolve:
+    patch:
+      tags: [Alerts]
+      summary: Resolve a non-critical alert with a mandatory reason
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          description: Alert resolved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/alerts/{id}/reopen:
+    patch:
+      tags: [Alerts]
+      summary: Reopen a resolved alert with a mandatory reason
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          description: Alert reopened
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== MAINTENANCE ====================
+  /api/maintenance/tickets:
+    get:
+      tags: [Maintenance]
+      summary: List maintenance tickets in caller's scope
+      responses:
+        '200':
+          description: Maintenance ticket list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MaintenanceTicketResponse'
+    post:
+      tags: [Maintenance]
+      summary: Create a maintenance ticket (PSA, BA, OM, TE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMaintenanceTicketRequest'
+      responses:
+        '201':
+          description: Ticket created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/maintenance/tickets/{id}:
+    get:
+      tags: [Maintenance]
+      summary: Get maintenance ticket detail
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Ticket detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/maintenance/tickets/{id}/assign:
+    patch:
+      tags: [Maintenance]
+      summary: Assign or reassign a maintenance ticket (PSA, BA, OM)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignRequest'
+      responses:
+        '200':
+          description: Ticket assigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/maintenance/tickets/{id}/start:
+    post:
+      tags: [Maintenance]
+      summary: Start service work and place machine in MAINTENANCE mode
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Ticket started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/maintenance/tickets/{id}/repair:
+    patch:
+      tags: [Maintenance]
+      summary: Record repair result (invalidates any earlier diagnostic test)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepairTicketRequest'
+      responses:
+        '200':
+          description: Repair recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/maintenance/tickets/{id}/test:
+    post:
+      tags: [Maintenance]
+      summary: Issue a signed DIAGNOSTIC command for post-repair verification
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestTicketRequest'
+      responses:
+        '200':
+          description: Diagnostic test command issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/maintenance/tickets/{id}/close:
+    post:
+      tags: [Maintenance]
+      summary: Close ticket after verified repair and confirmed post-repair diagnostic test (BR15)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Ticket closed and machine returned to previous operating status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== CANONICAL REVIEW & REFUNDS ====================
+  /api/review/orders:
+    get:
+      tags: [Review & Refunds]
+      summary: List orders in UNCERTAIN or FAILED state requiring review/refund in caller's scope
+      responses:
+        '200':
+          description: Review queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReviewQueueItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/orders/{id}/review:
+    post:
+      tags: [Review & Refunds]
+      summary: Record human review decision (DISPENSED or FAILED) for an UNCERTAIN order
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderReviewRequest'
+      responses:
+        '200':
+          description: Review recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderReviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/orders/{id}/refunds:
+    post:
+      tags: [Review & Refunds]
+      summary: Request a durable, idempotent refund for a FAILED order (PSA, BA, OM)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+      responses:
+        '201':
+          description: Refund request created and queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+        '200':
+          description: Identical idempotent repeat of an existing refund request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/refunds:
+    get:
+      tags: [Review & Refunds]
+      summary: List latest 100 refunds in caller's scope (PSA, BA, OM)
+      responses:
+        '200':
+          description: Refund list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RefundResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/refunds/{id}:
+    get:
+      tags: [Review & Refunds]
+      summary: Get refund detail by ID (PSA, BA, OM)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Refund detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/refunds/{id}/retry:
+    post:
+      tags: [Review & Refunds]
+      summary: Retry a FAILED refund (increments attempt, reuses refundReference)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Refund queued for retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/refunds/webhook:
+    post:
+      tags: [Review & Refunds]
+      summary: Receive HMAC-signed refund outcome callback from payment provider
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundWebhookRequest'
+      responses:
+        '200':
+          description: Refund callback processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/dev/refunds/{id}/simulate:
+    post:
+      tags: [Review & Refunds]
+      summary: "[DEV/TEST ONLY] Simulate FAKEPAY provider refund outcome and invoke callback"
+      description: Only registered when `scentstation.payment.fake-provider-enabled=true` (dev/test profiles).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulateRefundRequest'
+      responses:
+        '200':
+          description: Simulated outcome recorded and delivered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== AUDIT ====================
+  /api/audit-logs:
+    get:
+      tags: [Audit]
+      summary: Search immutable audit log ledger (PSA only)
+      parameters:
+        - name: brandId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: actorId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: machineId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: targetType
+          in: query
+          schema:
+            $ref: '#/components/schemas/AuditTargetType'
+        - name: targetId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: severity
+          in: query
+          schema:
+            $ref: '#/components/schemas/Severity'
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Paginated audit log entries (newest occurredAt, then id)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+
+  responses:
+    BadRequest:
+      description: Validation or malformed input error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: Missing, invalid, or revoked JWT
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Forbidden:
+      description: Authenticated principal lacks required role or assignment permission
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: Resource not found or outside caller's brand scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Conflict:
+      description: Business rule or state transition conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+
+  schemas:
+    # ---------- Common ----------
+    ApiError:
+      type: object
+      required: [timestamp, status, code, message]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          example: '2026-12-06T10:30:00Z'
+        status:
+          type: integer
+          example: 400
+        code:
+          type: string
+          example: SLOT_EMPTY
+        message:
+          type: string
+          example: Slot has insufficient volume
+        fieldErrors:
+          type: array
+          description: Optional list of field-level validation errors
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+                example: pricePerSpray
+              message:
+                type: string
+                example: Price per spray must not be negative
+
+    # ---------- Enums ----------
+    RoleName:
+      type: string
+      enum:
+        - PLATFORM_SUPER_ADMIN
+        - BRAND_ADMIN
+        - OPERATIONS_MANAGER
+        - TECHNICIAN
+        - INVENTORY_STAFF
+        - VIEWER
+
+    UserStatus:
+      type: string
+      enum: [ACTIVE, LOCKED, DISABLED]
+
+    BrandStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED]
+
+    ProductStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, DISCONTINUED]
+
+    ConnectionStatus:
+      type: string
+      enum: [ONLINE, UNSTABLE, OFFLINE]
+
+    OperatingStatus:
+      type: string
+      enum: [ACTIVE, MAINTENANCE, DISABLED, ERROR]
+
+    SlotStatus:
+      type: string
+      enum: [AVAILABLE, EMPTY, LOW, DISABLED]
+
+    BottleStatus:
+      type: string
+      enum: [AVAILABLE, INSTALLED, NEARLY_EMPTY, EMPTY, DAMAGED, EXPIRED]
+
+    MovementType:
+      type: string
+      enum: [INSTALL, REFILL, REMOVE, DISPENSE, DIAGNOSTIC, ADJUST, DISPOSE]
+
+    OrderStatus:
+      type: string
+      enum: [PENDING, PAID, DISPENSING, DISPENSED, FAILED, UNCERTAIN, CANCELLED, EXPIRED, REFUNDED]
+
+    ReviewDecision:
+      type: string
+      enum: [DISPENSED, FAILED]
+
+    RefundStatus:
+      type: string
+      enum: [PENDING, SUCCEEDED, FAILED]
+
+    AlertType:
+      type: string
+      enum: [OFFLINE, LOW_STOCK, DOOR_OPEN, LEAK, DISPENSE_FAILED]
+
+    AlertStatus:
+      type: string
+      enum: [OPEN, ACKNOWLEDGED, ASSIGNED, RESOLVED]
+
+    Severity:
+      type: string
+      enum: [INFO, WARNING, CRITICAL]
+
+    TicketStatus:
+      type: string
+      enum: [OPEN, ASSIGNED, IN_PROGRESS, REPAIRED, TESTING, CLOSED]
+
+    TicketPriority:
+      type: string
+      enum: [LOW, NORMAL, HIGH, CRITICAL]
+
+    TicketCategory:
+      type: string
+      enum: [REPAIR, INSPECTION, REFILL, LEAK, DISPENSING, OFFLINE, OTHER]
+
+    CommandStatus:
+      type: string
+      enum: [ISSUED, ACKNOWLEDGED, REJECTED, SUCCEEDED, FAILED, TIMED_OUT]
+
+    AuditTargetType:
+      type: string
+      enum: [PRODUCT, SLOT, USER, INVENTORY_BOTTLE, DISPENSE_COMMAND, MAINTENANCE_TICKET, ORDER, REFUND, ALERT]
+
+    # ---------- Auth ----------
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          format: email
+          maxLength: 160
+          example: admin@scentstation.local
+        password:
+          type: string
+          example: Admin@12345
+
+    UserSummary:
+      type: object
+      required: [id, fullName, email, roles]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        fullName:
+          type: string
+          example: Platform Super Admin
+        email:
+          type: string
+          format: email
+          example: admin@scentstation.local
+        brandId:
+          type: integer
+          format: int64
+          nullable: true
+          example: null
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleName'
+
+    LoginResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        user:
+          $ref: '#/components/schemas/UserSummary'
+
+    # ---------- Kiosk ----------
+    KioskMenuSlot:
+      type: object
+      required: [slotNumber, available]
+      properties:
+        slotNumber:
+          type: integer
+          example: 1
+        productId:
+          type: integer
+          format: int64
+          nullable: true
+          example: 10
+        productName:
+          type: string
+          nullable: true
+          example: Rose Oud
+        notes:
+          type: string
+          nullable: true
+          example: Rose, Oud, Amber
+        imageUrl:
+          type: string
+          nullable: true
+        price:
+          type: number
+          nullable: true
+          example: 20000.00
+        available:
+          type: boolean
+          example: true
+
+    KioskMenuResponse:
+      type: object
+      required: [deviceId, status, slots]
+      properties:
+        deviceId:
+          type: string
+          example: KIOSK-001
+        status:
+          $ref: '#/components/schemas/ConnectionStatus'
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/KioskMenuSlot'
+
+    CreateKioskOrderRequest:
+      type: object
+      required: [deviceId, slotNumber]
+      properties:
+        deviceId:
+          type: string
+          example: KIOSK-001
+        slotNumber:
+          type: integer
+          minimum: 1
+          example: 1
+
+    KioskOrderResponse:
+      type: object
+      required: [orderId, status, price, currency, qrContent, expiresAt]
+      properties:
+        orderId:
+          type: integer
+          format: int64
+          example: 55
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        price:
+          type: number
+          example: 20000.00
+        currency:
+          type: string
+          example: VND
+        qrContent:
+          type: string
+          example: FAKEPAY|PAY-55|20000.00|VND
+        expiresAt:
+          type: string
+          format: date-time
+        failureReason:
+          type: string
+          nullable: true
+
+    KioskOrderStatusResponse:
+      type: object
+      required: [orderId, status]
+      properties:
+        orderId:
+          type: integer
+          format: int64
+          example: 55
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        failureReason:
+          type: string
+          nullable: true
+
+    # ---------- Payment Webhook ----------
+    PaymentWebhookRequest:
+      type: object
+      required: [provider, providerReference, paymentRef, amount, currency, status, signature]
+      properties:
+        provider:
+          type: string
+          example: FAKEPAY
+        providerReference:
+          type: string
+          example: FP-TXN-20261206-0001
+        paymentRef:
+          type: string
+          example: PAY-55
+        amount:
+          type: number
+          example: 20000.00
+        currency:
+          type: string
+          example: VND
+        status:
+          type: string
+          enum: [SUCCEEDED, FAILED]
+        signature:
+          type: string
+          example: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+
+    PaymentWebhookResponse:
+      type: object
+      required: [applied, message]
+      properties:
+        applied:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Payment recorded
+
+    # ---------- Users ----------
+    CreateBrandAdminRequest:
+      type: object
+      required: [brandId, email, fullName, password]
+      properties:
+        brandId:
+          type: integer
+          format: int64
+          minimum: 1
+        email:
+          type: string
+          format: email
+          maxLength: 160
+        fullName:
+          type: string
+          maxLength: 120
+        password:
+          type: string
+          maxLength: 60
+
+    CreateUserRequest:
+      type: object
+      required: [email, fullName, password, roles]
+      properties:
+        brandId:
+          type: integer
+          format: int64
+          nullable: true
+          minimum: 1
+        email:
+          type: string
+          format: email
+          maxLength: 160
+        fullName:
+          type: string
+          maxLength: 120
+        password:
+          type: string
+          maxLength: 60
+        roles:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/RoleName'
+
+    UpdateUserRequest:
+      type: object
+      required: [email, fullName]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 160
+        fullName:
+          type: string
+          maxLength: 120
+
+    PasswordResetRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          maxLength: 60
+
+    RolesRequest:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/RoleName'
+
+    UserResponse:
+      type: object
+      required: [id, email, fullName, status, roles]
+      properties:
+        id:
+          type: integer
+          format: int64
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        brandId:
+          type: integer
+          format: int64
+          nullable: true
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleName'
+
+    # ---------- Brands ----------
+    BrandRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          example: Maison Lumiere
+
+    BrandResponse:
+      type: object
+      required: [id, name, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/BrandStatus'
+
+    # ---------- Products ----------
+    ProductRequest:
+      type: object
+      required: [name, pricePerSpray]
+      properties:
+        brandId:
+          type: integer
+          format: int64
+          nullable: true
+        name:
+          type: string
+          maxLength: 160
+          example: Santal 33
+        description:
+          type: string
+          nullable: true
+        fragranceNotes:
+          type: string
+          maxLength: 300
+          nullable: true
+          example: Sandalwood, Cardamom, Cedar
+        imageUrl:
+          type: string
+          maxLength: 400
+          nullable: true
+        pricePerSpray:
+          type: number
+          minimum: 0
+          example: 25000.00
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+
+    ProductStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+
+    ProductPriceRequest:
+      type: object
+      required: [price]
+      properties:
+        price:
+          type: number
+          minimum: 0
+          example: 25000
+
+    ProductResponse:
+      type: object
+      required: [id, brandId, name, pricePerSpray, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        brandId:
+          type: integer
+          format: int64
+        brandName:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        fragranceNotes:
+          type: string
+          nullable: true
+        imageUrl:
+          type: string
+          nullable: true
+        pricePerSpray:
+          type: number
+          example: 25000.00
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+
+    # ---------- Machines & Slots ----------
+    MachineRequest:
+      type: object
+      required: [serialNumber, deviceIdentity]
+      properties:
+        brandId:
+          type: integer
+          format: int64
+          nullable: true
+        serialNumber:
+          type: string
+          maxLength: 60
+          example: SN-2026-0001
+        deviceIdentity:
+          type: string
+          maxLength: 60
+          example: KIOSK-001
+        locationId:
+          type: integer
+          format: int64
+          nullable: true
+        firmwareVersion:
+          type: string
+          maxLength: 40
+          nullable: true
+          example: 1.4.2
+        operatingStatus:
+          $ref: '#/components/schemas/OperatingStatus'
+
+    OperatingStatusRequest:
+      type: object
+      required: [operatingStatus]
+      properties:
+        operatingStatus:
+          $ref: '#/components/schemas/OperatingStatus'
+
+    MachineResponse:
+      type: object
+      required: [id, brandId, serialNumber, deviceIdentity, connectionStatus, operatingStatus]
+      properties:
+        id:
+          type: integer
+          format: int64
+        brandId:
+          type: integer
+          format: int64
+        brandName:
+          type: string
+        locationId:
+          type: integer
+          format: int64
+          nullable: true
+        locationName:
+          type: string
+          nullable: true
+        serialNumber:
+          type: string
+        deviceIdentity:
+          type: string
+        firmwareVersion:
+          type: string
+          nullable: true
+        connectionStatus:
+          $ref: '#/components/schemas/ConnectionStatus'
+        operatingStatus:
+          $ref: '#/components/schemas/OperatingStatus'
+
+    SlotRequest:
+      type: object
+      required: [lowStockThreshold, sprayDurationMs]
+      properties:
+        productId:
+          type: integer
+          format: int64
+          nullable: true
+        price:
+          type: number
+          minimum: 0
+          nullable: true
+        lowStockThreshold:
+          type: number
+          minimum: 0
+          example: 10
+        sprayDurationMs:
+          type: integer
+          minimum: 1
+          example: 800
+        status:
+          $ref: '#/components/schemas/SlotStatus'
+
+    SlotStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/SlotStatus'
+
+    SlotPriceRequest:
+      type: object
+      properties:
+        price:
+          type: number
+          minimum: 0
+          nullable: true
+          description: Set null to restore product default price
+          example: 25000
+
+    AssignSlotProductRequest:
+      type: object
+      required: [productId]
+      properties:
+        productId:
+          type: integer
+          format: int64
+          example: 12
+
+    SlotResponse:
+      type: object
+      required: [id, machineId, slotNumber, lowStockThreshold, sprayDurationMs, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        machineId:
+          type: integer
+          format: int64
+        slotNumber:
+          type: integer
+        productId:
+          type: integer
+          format: int64
+          nullable: true
+        productName:
+          type: string
+          nullable: true
+        price:
+          type: number
+          nullable: true
+        effectivePrice:
+          type: number
+          nullable: true
+        lowStockThreshold:
+          type: number
+        sprayDurationMs:
+          type: integer
+        status:
+          $ref: '#/components/schemas/SlotStatus'
+
+    # ---------- Inventory ----------
+    CreateBatchRequest:
+      type: object
+      required: [productId, batchNumber, quantity, receivedDate]
+      properties:
+        productId:
+          type: integer
+          format: int64
+        batchNumber:
+          type: string
+          maxLength: 80
+          example: LOT-001
+        quantity:
+          type: integer
+          minimum: 1
+          example: 2
+        receivedDate:
+          type: string
+          format: date
+          example: '2026-11-14'
+        expiryDate:
+          type: string
+          format: date
+          nullable: true
+          example: '2027-11-14'
+
+    BatchResponse:
+      type: object
+      required: [id, brandId, productId, batchNumber, quantity, receivedDate]
+      properties:
+        id:
+          type: integer
+          format: int64
+        brandId:
+          type: integer
+          format: int64
+        productId:
+          type: integer
+          format: int64
+        batchNumber:
+          type: string
+        quantity:
+          type: integer
+        receivedDate:
+          type: string
+          format: date
+        expiryDate:
+          type: string
+          format: date
+          nullable: true
+
+    CreateBottleRequest:
+      type: object
+      required: [batchId, bottleCode, initialQuantityMl]
+      properties:
+        batchId:
+          type: integer
+          format: int64
+        bottleCode:
+          type: string
+          maxLength: 80
+          example: BTL-001
+        initialQuantityMl:
+          type: integer
+          minimum: 1
+          example: 100
+
+    InstallBottleRequest:
+      type: object
+      required: [bottleId, initialQuantityMl]
+      properties:
+        bottleId:
+          type: integer
+          format: int64
+        initialQuantityMl:
+          type: integer
+          minimum: 1
+          example: 100
+
+    RefillRequest:
+      type: object
+      required: [quantityMl]
+      properties:
+        quantityMl:
+          type: integer
+          minimum: 1
+          example: 20
+        reason:
+          type: string
+          maxLength: 300
+          nullable: true
+          example: Scheduled refill
+
+    AdjustBottleRequest:
+      type: object
+      required: [remainingQuantityMl, reason]
+      properties:
+        remainingQuantityMl:
+          type: integer
+          minimum: 0
+          example: 60
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Measured reconciliation
+
+    BottleStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          type: string
+          enum: [DAMAGED, EXPIRED]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Broken seal
+
+    BottleResponse:
+      type: object
+      required: [id, batchId, productId, bottleCode, status, initialQuantityMl, remainingQuantityMl]
+      properties:
+        id:
+          type: integer
+          format: int64
+        batchId:
+          type: integer
+          format: int64
+        productId:
+          type: integer
+          format: int64
+        bottleCode:
+          type: string
+        status:
+          $ref: '#/components/schemas/BottleStatus'
+        initialQuantityMl:
+          type: integer
+        remainingQuantityMl:
+          type: integer
+        machineId:
+          type: integer
+          format: int64
+          nullable: true
+        slotId:
+          type: integer
+          format: int64
+          nullable: true
+        installedAt:
+          type: string
+          format: date-time
+          nullable: true
+        removedAt:
+          type: string
+          format: date-time
+          nullable: true
+        expiryDate:
+          type: string
+          format: date
+          nullable: true
+
+    MovementResponse:
+      type: object
+      required: [id, movementType, bottleId, performedAt, quantityMl]
+      properties:
+        id:
+          type: integer
+          format: int64
+        movementType:
+          $ref: '#/components/schemas/MovementType'
+        bottleId:
+          type: integer
+          format: int64
+        previousBottleId:
+          type: integer
+          format: int64
+          nullable: true
+        newBottleId:
+          type: integer
+          format: int64
+          nullable: true
+        machineId:
+          type: integer
+          format: int64
+          nullable: true
+        slotId:
+          type: integer
+          format: int64
+          nullable: true
+        performedBy:
+          type: integer
+          format: int64
+          nullable: true
+        performedAt:
+          type: string
+          format: date-time
+        quantityMl:
+          type: integer
+        quantityBeforeMl:
+          type: integer
+          nullable: true
+        quantityAfterMl:
+          type: integer
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+
+    # ---------- Alerts & Maintenance ----------
+    AssignRequest:
+      type: object
+      required: [assigneeId]
+      properties:
+        assigneeId:
+          type: integer
+          format: int64
+          example: 12
+
+    ReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          example: Inspected and documented resolution
+
+    AlertResponse:
+      type: object
+      required: [id, alertType, severity, status, machineId, conditionActive, createdAt, reopenCount]
+      properties:
+        id:
+          type: integer
+          format: int64
+        alertType:
+          $ref: '#/components/schemas/AlertType'
+        severity:
+          $ref: '#/components/schemas/Severity'
+        status:
+          $ref: '#/components/schemas/AlertStatus'
+        machineId:
+          type: integer
+          format: int64
+        slotId:
+          type: integer
+          format: int64
+          nullable: true
+        bottleId:
+          type: integer
+          format: int64
+          nullable: true
+        remainingQuantityMl:
+          type: integer
+          nullable: true
+        thresholdMl:
+          type: integer
+          nullable: true
+        message:
+          type: string
+          nullable: true
+        conditionActive:
+          type: boolean
+        acknowledgedBy:
+          type: integer
+          format: int64
+          nullable: true
+        acknowledgedAt:
+          type: string
+          format: date-time
+          nullable: true
+        assignedTo:
+          type: integer
+          format: int64
+          nullable: true
+        resolvedBy:
+          type: integer
+          format: int64
+          nullable: true
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+        resolution:
+          type: string
+          nullable: true
+        reopenedBy:
+          type: integer
+          format: int64
+          nullable: true
+        reopenedAt:
+          type: string
+          format: date-time
+          nullable: true
+        reopenCount:
+          type: integer
+        maintenanceTicketId:
+          type: integer
+          format: int64
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateMaintenanceTicketRequest:
+      type: object
+      required: [machineId, title]
+      properties:
+        machineId:
+          type: integer
+          format: int64
+        title:
+          type: string
+          maxLength: 160
+          example: Inspect actuator
+        description:
+          type: string
+          nullable: true
+          example: Failure observed on slot 1
+        category:
+          $ref: '#/components/schemas/TicketCategory'
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        assigneeId:
+          type: integer
+          format: int64
+          nullable: true
+        dueAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    RepairTicketRequest:
+      type: object
+      required: [repairResult]
+      properties:
+        repairResult:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          example: Replaced seal and inspected connections
+
+    TestTicketRequest:
+      type: object
+      required: [slotId]
+      properties:
+        slotId:
+          type: integer
+          format: int64
+          example: 1
+
+    MaintenanceTicketResponse:
+      type: object
+      required: [id, brandId, machineId, title, category, priority, severity, status, createdAt, testPassed]
+      properties:
+        id:
+          type: integer
+          format: int64
+        brandId:
+          type: integer
+          format: int64
+        machineId:
+          type: integer
+          format: int64
+        alertId:
+          type: integer
+          format: int64
+          nullable: true
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        category:
+          $ref: '#/components/schemas/TicketCategory'
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        severity:
+          $ref: '#/components/schemas/Severity'
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        assignedTo:
+          type: integer
+          format: int64
+          nullable: true
+        createdBy:
+          type: integer
+          format: int64
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+          nullable: true
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        repairResult:
+          type: string
+          nullable: true
+        repairedAt:
+          type: string
+          format: date-time
+          nullable: true
+        repairedBy:
+          type: integer
+          format: int64
+          nullable: true
+        testCommandId:
+          type: integer
+          format: int64
+          nullable: true
+        testStatus:
+          $ref: '#/components/schemas/CommandStatus'
+          nullable: true
+        testPassed:
+          type: boolean
+        closedAt:
+          type: string
+          format: date-time
+          nullable: true
+        closedBy:
+          type: integer
+          format: int64
+          nullable: true
+
+    # ---------- Review & Refunds ----------
+    ReviewQueueItem:
+      type: object
+      required: [orderId, status, deviceId, slotNumber, productName, amount, currency, createdAt]
+      properties:
+        orderId:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        deviceId:
+          type: string
+        slotNumber:
+          type: integer
+        productName:
+          type: string
+        amount:
+          type: number
+          example: 20000.00
+        currency:
+          type: string
+          example: VND
+        failureReason:
+          type: string
+          nullable: true
+        reviewNote:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    OrderReviewRequest:
+      type: object
+      required: [decision, note, evidence]
+      properties:
+        decision:
+          $ref: '#/components/schemas/ReviewDecision'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 400
+          example: Checked the original device log
+        evidence:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          example: Operator verified a definite refusal before pump activation
+
+    OrderReviewResponse:
+      type: object
+      required: [orderId, status, decision, note, evidence, reviewedBy, reviewedAt]
+      properties:
+        orderId:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        decision:
+          $ref: '#/components/schemas/ReviewDecision'
+        note:
+          type: string
+        evidence:
+          type: string
+        reviewedBy:
+          type: integer
+          format: int64
+        reviewedAt:
+          type: string
+          format: date-time
+
+    CreateRefundRequest:
+      type: object
+      required: [requestKey, reason]
+      properties:
+        requestKey:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: '^[A-Za-z0-9._:-]+$'
+          example: unique-client-request-123
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          example: Paid order; device definitely refused the spray
+
+    RefundResponse:
+      type: object
+      required: [id, brandId, orderId, paymentId, refundReference, requestKey, provider, amount, currency, status, reason, requestedBy, attempt, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        brandId:
+          type: integer
+          format: int64
+        orderId:
+          type: integer
+          format: int64
+        paymentId:
+          type: integer
+          format: int64
+        refundReference:
+          type: string
+          example: RF-20261206-0001
+        requestKey:
+          type: string
+        provider:
+          type: string
+          example: FAKEPAY
+        amount:
+          type: integer
+          format: int64
+          example: 20000
+        currency:
+          type: string
+          example: VND
+        status:
+          $ref: '#/components/schemas/RefundStatus'
+        reason:
+          type: string
+        requestedBy:
+          type: integer
+          format: int64
+        attempt:
+          type: integer
+          minimum: 1
+        providerReference:
+          type: string
+          nullable: true
+        resultCode:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    RefundWebhookRequest:
+      type: object
+      required: [eventType, refundReference, provider, providerReference, attempt, amount, currency, status, resultCode, signature]
+      properties:
+        eventType:
+          type: string
+          enum: [REFUND]
+        refundReference:
+          type: string
+        provider:
+          type: string
+          example: FAKEPAY
+        providerReference:
+          type: string
+        attempt:
+          type: integer
+          minimum: 1
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          example: VND
+        status:
+          type: string
+          enum: [SUCCEEDED, FAILED]
+        resultCode:
+          type: string
+        signature:
+          type: string
+
+    SimulateRefundRequest:
+      type: object
+      required: [attempt, succeed]
+      properties:
+        attempt:
+          type: integer
+          minimum: 1
+          example: 1
+        succeed:
+          type: boolean
+          example: true
+
+    # ---------- Audit ----------
+    AuditLogEntryResponse:
+      type: object
+      required: [id, actorIdentifier, action, targetType, occurredAt, source, severity]
+      properties:
+        id:
+          type: integer
+          format: int64
+        actorId:
+          type: integer
+          format: int64
+          nullable: true
+        actorIdentifier:
+          type: string
+          example: operator@example.com
+        brandId:
+          type: integer
+          format: int64
+          nullable: true
+        action:
+          type: string
+          example: PRODUCT_PRICE_CHANGED
+        targetType:
+          $ref: '#/components/schemas/AuditTargetType'
+        targetId:
+          type: integer
+          format: int64
+          nullable: true
+        machineId:
+          type: integer
+          format: int64
+          nullable: true
+        occurredAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: PATCH /api/products/12/price
+        severity:
+          $ref: '#/components/schemas/Severity'
+        beforeValues:
+          type: object
+          additionalProperties: true
+          nullable: true
+        afterValues:
+          type: object
+          additionalProperties: true
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+
+    AuditLogPageResponse:
+      type: object
+      required: [content, totalElements, page, size]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntryResponse'
+        totalElements:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        size:
+          type: integer
