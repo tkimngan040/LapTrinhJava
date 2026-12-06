@@ -3,15 +3,9 @@ package vn.edu.uth.scentstation.domain.user;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-<<<<<<< HEAD
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
-=======
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
->>>>>>> rewrite-main
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,7 +13,6 @@ import vn.edu.uth.scentstation.common.ApiException;
 import vn.edu.uth.scentstation.common.audit.AuditEntry;
 import vn.edu.uth.scentstation.common.audit.AuditWriter;
 import vn.edu.uth.scentstation.config.AppProperties;
-<<<<<<< HEAD
 import vn.edu.uth.scentstation.domain.brand.dto.BrandRequest;
 import vn.edu.uth.scentstation.domain.brand.dto.BrandResponse;
 import vn.edu.uth.scentstation.domain.brand.entity.Brand;
@@ -32,16 +25,6 @@ import vn.edu.uth.scentstation.domain.user.dto.PasswordResetRequest;
 import vn.edu.uth.scentstation.domain.user.dto.RoleResponse;
 import vn.edu.uth.scentstation.domain.user.dto.RolesRequest;
 import vn.edu.uth.scentstation.domain.user.dto.UserResponse;
-=======
-import vn.edu.uth.scentstation.domain.brand.dto.CreateBrandRequest;
-import vn.edu.uth.scentstation.domain.brand.entity.Brand;
-import vn.edu.uth.scentstation.domain.brand.repository.BrandRepository;
-import vn.edu.uth.scentstation.domain.brand.service.BrandService;
-import vn.edu.uth.scentstation.domain.user.dto.AssignRoleRequest;
-import vn.edu.uth.scentstation.domain.user.dto.CreateUserRequest;
-import vn.edu.uth.scentstation.domain.user.dto.LoginRequest;
-import vn.edu.uth.scentstation.domain.user.dto.LoginResponse;
->>>>>>> rewrite-main
 import vn.edu.uth.scentstation.domain.user.entity.Role;
 import vn.edu.uth.scentstation.domain.user.entity.User;
 import vn.edu.uth.scentstation.domain.user.entity.UserRole;
@@ -66,19 +49,12 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-<<<<<<< HEAD
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Unit tests for FR1 authentication, RBAC, role listing, audit hooks and tenant isolation. */
-=======
-import static org.mockito.ArgumentMatchers.anyIterable;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
->>>>>>> rewrite-main
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
 
@@ -86,18 +62,7 @@ class AuthServiceTest {
 
     private final Clock fixedClock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
-<<<<<<< HEAD
     private JwtTokenService jwtTokenService;
-=======
-    private final JwtTokenService jwtTokenService = new JwtTokenService(
-            new AppProperties(
-                    null,
-                    new AppProperties.Security("scentstation-unit-test-jwt-secret-key-32bytes!", 3600L),
-                    null, null, null, null
-            ),
-            fixedClock
-    );
->>>>>>> rewrite-main
 
     @Mock
     private UserRepository userRepository;
@@ -109,11 +74,8 @@ class AuthServiceTest {
     private BrandRepository brandRepository;
     @Mock
     private AuditWriter auditWriter;
-<<<<<<< HEAD
     @Mock
     private ObjectProvider<AuditWriter> auditWriterProvider;
-=======
->>>>>>> rewrite-main
 
     private AuthService authService;
     private UserService userService;
@@ -122,7 +84,6 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-<<<<<<< HEAD
         AppProperties properties = new AppProperties(
                 null,
                 new AppProperties.Security("rewrite-main-unit-test-jwt-secret-key-32bytes!", 3600L),
@@ -181,65 +142,14 @@ class AuthServiceTest {
         assertThat(parsed.get().tokenVersion()).isEqualTo(2);
         assertThat(parsed.get().isPlatformAdmin()).isTrue();
         verify(auditWriter, atLeastOnce()).write(any(AuditEntry.class));
-=======
-        authService = new AuthService(
-                userRepository, userRoleRepository, roleRepository, brandRepository,
-                passwordEncoder, jwtTokenService, auditWriter
-        );
-        userService = new UserService(
-                userRepository, userRoleRepository, roleRepository, brandRepository,
-                passwordEncoder, auditWriter, fixedClock
-        );
-        roleService = new RoleService(
-                roleRepository, userRepository, userRoleRepository, auditWriter, fixedClock
-        );
-        brandService = new BrandService(brandRepository, auditWriter, fixedClock);
-    }
-
-    @Test
-    void loginSuccessReturnsJwtAndWritesAudit() {
-        User user = buildUser(1L, 10L, "admin@brand-a.local", "Admin@12345", "ACTIVE", 0);
-        Brand brand = buildBrand(10L, "Brand A", "ACTIVE");
-        Role role = buildRole(2L, Roles.BRAND_ADMIN);
-
-        when(userRepository.findByEmailIgnoreCase("admin@brand-a.local")).thenReturn(Optional.of(user));
-        when(brandRepository.findById(10L)).thenReturn(Optional.of(brand));
-        when(userRoleRepository.findByIdUserId(1L))
-                .thenReturn(List.of(new UserRole(new UserRoleId(1L, 2L), FIXED_NOW)));
-        when(roleRepository.findAllById(anyIterable())).thenReturn(List.of(role));
-
-        LoginResponse response = authService.login(new LoginRequest("admin@brand-a.local", "Admin@12345"));
-
-        assertThat(response.tokenType()).isEqualTo("Bearer");
-        assertThat(response.expiresIn()).isEqualTo(3600L);
-        assertThat(response.user().email()).isEqualTo("admin@brand-a.local");
-        assertThat(response.user().roles()).containsExactly(Roles.BRAND_ADMIN);
-
-        Optional<AuthenticatedUser> parsed = jwtTokenService.parseToken(response.accessToken());
-        assertThat(parsed).isPresent();
-        assertThat(parsed.get().userId()).isEqualTo(1L);
-        assertThat(parsed.get().brandId()).isEqualTo(10L);
-        assertThat(parsed.get().tokenVersion()).isZero();
-
-        ArgumentCaptor<AuditEntry> auditCaptor = ArgumentCaptor.forClass(AuditEntry.class);
-        verify(auditWriter).write(auditCaptor.capture());
-        assertThat(auditCaptor.getValue().action()).isEqualTo("LOGIN");
->>>>>>> rewrite-main
     }
 
     @Test
     void loginRejectsInvalidPassword() {
-<<<<<<< HEAD
         User admin = user(1L, null, "admin@scentstation.local", "Admin", "Correct@123", "ACTIVE", 0);
         when(userRepository.findByEmail("admin@scentstation.local")).thenReturn(Optional.of(admin));
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("admin@scentstation.local", null, "Wrong@123")))
-=======
-        User user = buildUser(1L, 10L, "admin@brand-a.local", "Admin@12345", "ACTIVE", 0);
-        when(userRepository.findByEmailIgnoreCase("admin@brand-a.local")).thenReturn(Optional.of(user));
-
-        assertThatThrownBy(() -> authService.login(new LoginRequest("admin@brand-a.local", "WrongPassword")))
->>>>>>> rewrite-main
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> {
                     ApiException apiEx = (ApiException) ex;
@@ -249,7 +159,6 @@ class AuthServiceTest {
     }
 
     @Test
-<<<<<<< HEAD
     void loginRejectsLockedUserOnlyAfterPasswordVerification() {
         User lockedUser = user(2L, 10L, "locked@brand-a.local", "Locked User", "Secret@123", "LOCKED", 1);
         when(userRepository.findByEmail("locked@brand-a.local")).thenReturn(Optional.of(lockedUser));
@@ -259,13 +168,6 @@ class AuthServiceTest {
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("locked@brand-a.local", null, "Secret@123")))
-=======
-    void loginRejectsLockedUser() {
-        User lockedUser = buildUser(2L, 10L, "locked@brand-a.local", "Admin@12345", "LOCKED", 1);
-        when(userRepository.findByEmailIgnoreCase("locked@brand-a.local")).thenReturn(Optional.of(lockedUser));
-
-        assertThatThrownBy(() -> authService.login(new LoginRequest("locked@brand-a.local", "Admin@12345")))
->>>>>>> rewrite-main
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> {
                     ApiException apiEx = (ApiException) ex;
@@ -275,7 +177,6 @@ class AuthServiceTest {
     }
 
     @Test
-<<<<<<< HEAD
     void loginRejectsUserOfSuspendedBrand() {
         Brand suspended = brand(10L, "Maison Suspended", "SUSPENDED");
         User staff = user(3L, 10L, "staff@brand-a.local", "Staff", "Secret@123", "ACTIVE", 0);
@@ -321,47 +222,22 @@ class AuthServiceTest {
         AuthenticatedUser brandAdmin = new AuthenticatedUser(
                 6L, 10L, "ba@brand-a.local", "Brand Admin", 0, Set.of(Roles.BRAND_ADMIN)
         );
-=======
-    void logoutIncrementsTokenVersionToInvalidateOldJwts() {
-        User user = buildUser(1L, 10L, "admin@brand-a.local", "Admin@12345", "ACTIVE", 2);
-        AuthenticatedUser actor = new AuthenticatedUser(1L, 10L, "admin@brand-a.local", "Admin A", 2, Set.of(Roles.BRAND_ADMIN));
-
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        authService.logout(actor);
-
-        assertThat(user.getTokenVersion()).isEqualTo(3);
-        verify(auditWriter).write(any(AuditEntry.class));
-    }
-
-    @Test
-    void forbidsOperationsWhenActorLacksRequiredRole() {
-        AuthenticatedUser viewer = new AuthenticatedUser(
-                5L, 10L, "viewer@brand-a.local", "Viewer", 0, Set.of(Roles.VIEWER)
-        );
->>>>>>> rewrite-main
 
         assertThatThrownBy(() -> userService.listUsers(viewer, null))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
 
-<<<<<<< HEAD
         assertThatThrownBy(() -> roleService.listRoles(viewer))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
 
         assertThatThrownBy(() -> brandService.createBrand(brandAdmin, new BrandRequest("New Brand", null, null)))
-=======
-        assertThatThrownBy(() -> brandService.createBrand(viewer, new CreateBrandRequest("New Brand", null, null)))
->>>>>>> rewrite-main
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
     }
 
     @Test
     void enforcesStrictBrandAVsBrandBTenantIsolation() {
-<<<<<<< HEAD
         Brand brandA = brand(10L, "Brand A", "ACTIVE");
         User userInBrandB = user(20L, 20L, "ops@brand-b.local", "Brand B Ops", "Secret@123", "ACTIVE", 0);
         AuthenticatedUser brandAdminA = new AuthenticatedUser(
@@ -389,17 +265,6 @@ class AuthServiceTest {
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
 
         assertThatThrownBy(() -> userService.listUsers(brandAdminA, 20L))
-=======
-        AuthenticatedUser brandAAdmin = new AuthenticatedUser(
-                10L, 100L, "admin@brand-a.local", "Brand A Admin", 0, Set.of(Roles.BRAND_ADMIN)
-        );
-        User brandBUser = buildUser(20L, 200L, "staff@brand-b.local", "Admin@12345", "ACTIVE", 0);
-
-        when(userRepository.findById(20L)).thenReturn(Optional.of(brandBUser));
-
-        // Brand A admin cannot read Brand B user
-        assertThatThrownBy(() -> userService.getUser(brandAAdmin, 20L))
->>>>>>> rewrite-main
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> {
                     ApiException apiEx = (ApiException) ex;
@@ -407,7 +272,6 @@ class AuthServiceTest {
                     assertThat(apiEx.getCode()).isEqualTo("TENANT_ACCESS_DENIED");
                 });
 
-<<<<<<< HEAD
         Role omRole = role(3L, Roles.OPERATIONS_MANAGER, "Operations Manager");
         when(roleRepository.findByRoleName(Roles.OPERATIONS_MANAGER)).thenReturn(Optional.of(omRole));
 
@@ -492,64 +356,6 @@ class AuthServiceTest {
     }
 
     private Brand brand(Long id, String name, String status) {
-=======
-        // Brand A admin cannot list Brand B users
-        assertThatThrownBy(() -> userService.listUsers(brandAAdmin, 200L))
-                .isInstanceOf(ApiException.class)
-                .satisfies(ex -> {
-                    ApiException apiEx = (ApiException) ex;
-                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
-                    assertThat(apiEx.getCode()).isEqualTo("TENANT_ACCESS_DENIED");
-                });
-
-        // Brand A admin cannot create a user in Brand B
-        assertThatThrownBy(() -> userService.createUser(
-                brandAAdmin,
-                new CreateUserRequest(200L, "new@brand-b.local", "Secret@123", "Cross Tenant", List.of(Roles.VIEWER))
-        ))
-                .isInstanceOf(ApiException.class)
-                .satisfies(ex -> {
-                    ApiException apiEx = (ApiException) ex;
-                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
-                    assertThat(apiEx.getCode()).isEqualTo("TENANT_ACCESS_DENIED");
-                });
-
-        // Brand A admin cannot assign roles to Brand B user
-        assertThatThrownBy(() -> roleService.assignRoles(
-                brandAAdmin, 20L, new AssignRoleRequest(List.of(Roles.TECHNICIAN))
-        ))
-                .isInstanceOf(ApiException.class)
-                .satisfies(ex -> {
-                    ApiException apiEx = (ApiException) ex;
-                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
-                    assertThat(apiEx.getCode()).isEqualTo("TENANT_ACCESS_DENIED");
-                });
-
-        // Brand A admin cannot read Brand B details
-        assertThatThrownBy(() -> brandService.getBrand(brandAAdmin, 200L))
-                .isInstanceOf(ApiException.class)
-                .satisfies(ex -> {
-                    ApiException apiEx = (ApiException) ex;
-                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
-                    assertThat(apiEx.getCode()).isEqualTo("TENANT_ACCESS_DENIED");
-                });
-    }
-
-    private User buildUser(Long id, Long brandId, String email, String rawPassword, String status, int tokenVersion) {
-        User user = new User();
-        user.setUserId(id);
-        user.setBrandId(brandId);
-        user.setEmail(email);
-        user.setPasswordHash(passwordEncoder.encode(rawPassword));
-        user.setFullName("Test User " + id);
-        user.setStatus(status);
-        user.setTokenVersion(tokenVersion);
-        user.setCreatedAt(FIXED_NOW);
-        return user;
-    }
-
-    private Brand buildBrand(Long id, String name, String status) {
->>>>>>> rewrite-main
         Brand brand = new Brand();
         brand.setBrandId(id);
         brand.setName(name);
@@ -558,7 +364,6 @@ class AuthServiceTest {
         return brand;
     }
 
-<<<<<<< HEAD
     private Role role(Long id, String name, String description) {
         Role role = new Role();
         role.setRoleId(id);
@@ -583,13 +388,4 @@ class AuthServiceTest {
     private UserRole userRole(Long userId, Long roleId) {
         return new UserRole(new UserRoleId(userId, roleId), FIXED_NOW);
     }
-=======
-    private Role buildRole(Long id, String name) {
-        Role role = new Role();
-        role.setRoleId(id);
-        role.setRoleName(name);
-        role.setDescription(name);
-        return role;
-    }
->>>>>>> rewrite-main
 }
