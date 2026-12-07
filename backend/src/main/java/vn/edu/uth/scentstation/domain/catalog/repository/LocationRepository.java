@@ -8,4 +8,8 @@ import java.util.List;
 public interface LocationRepository extends JpaRepository<Location, Long> {
 
     List<Location> findByBrandId(Long brandId);
+
+    List<Location> findByBrandIdOrderByLocationIdAsc(Long brandId);
+
+    List<Location> findAllByOrderByLocationIdAsc();
 }
