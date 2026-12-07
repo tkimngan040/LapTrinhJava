@@ -63,7 +63,7 @@ public class AuthService {
         this.auditWriterProvider = auditWriterProvider;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public LoginResponse login(LoginRequest request) {
         String rawIdentifier = request != null ? request.resolvedIdentifier() : null;
         if (rawIdentifier == null || rawIdentifier.isBlank() || request.password() == null || request.password().isBlank()) {

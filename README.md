@@ -1,102 +1,39 @@
-# ScentStation (`rewrite-main`)
+# ScentStation
 
-> Multi-brand management platform for automated perfume sampling kiosks.
+> Multi-brand management platform for automated perfume-sampling kiosks.  
 > Java Programming course project — Ho Chi Minh City University of Transport (UTH).
 
-This `rewrite-main` branch provides a clean, verified foundation across `backend/`, `simulator/`, and `frontend/`, aligned with the canonical Flyway schema (`V1`–`V7`) and OpenAPI contract before building feature Groups 1–5 sequentially.
+This repository contains the backend, kiosk device simulator, and web frontend. The local database schema is managed by Flyway migrations `V1`–`V7`.
 
----
+## Run the whole project
 
-## 1. Prerequisites
+Install **Java 21**, **Maven 3.9+**, **Node.js 20 LTS**, and **Docker Desktop**, then start each part in its own terminal. Keep the backend and frontend terminals open while using the app.
 
-- **Java 21** (Temurin / OpenJDK 21)
-- **Maven 3.9+**
-- **Node.js 20 LTS** (with `npm`)
-- **Docker Desktop** (for PostgreSQL 16 and Eclipse Mosquitto 2.0)
+### 1. Start PostgreSQL and MQTT
 
-Verify your toolchain:
-
-```bash
-java -version
-mvn -v
-node -v
-docker --version
-```
-
----
-
-## 2. Environment Configuration
-
-Copy the safe template file if you want to override local defaults:
-
-```bash
-cp .env.example .env
-```
-
-All services also ship with safe local development defaults in `backend/src/main/resources/application.yml` and `docker-compose.yml`. Never commit real credentials or production secrets.
-
----
-
-## 3. Start Infrastructure (PostgreSQL 16 & Mosquitto)
-
-Ensure Docker Desktop is running, then start the database and MQTT broker from the repository root:
+From the repository root, start Docker Desktop and run:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-- PostgreSQL 16: `localhost:5432` (database `scentstation`, user `scent`, password `scent`)
-- Eclipse Mosquitto: `localhost:1883`
+Wait until the `db` service is healthy before starting the backend.
 
-To stop infrastructure later:
+### 2. Start the backend
 
-```bash
-docker compose down
-```
-
----
-
-## 4. Run & Test Services
-
-### Backend (`backend/`)
+In a second terminal:
 
 ```bash
 cd backend
 mvn spring-boot:run
 ```
 
-Verify the foundation probes:
+The API runs at `http://localhost:8080`. On first startup, Flyway creates the database schema.
 
-```bash
-curl http://localhost:8080/actuator/health
-curl http://localhost:8080/api/foundation/info
-```
+### 3. Start the frontend
 
-Run backend tests:
-
-```bash
-cd backend
-mvn test
-```
-
-### Device Simulator (`simulator/`)
-
-Build and run unit tests:
-
-```bash
-cd simulator
-mvn test
-mvn package
-```
-
-Run the packaged simulator against the local Mosquitto broker (using the same `MQTT_COMMAND_SECRET` as the backend):
-
-```bash
-java -jar target/simulator.jar
-```
-
-### Frontend (`frontend/`)
+In a third terminal:
 
 ```bash
 cd frontend
@@ -104,23 +41,30 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` to view the Foundation Status & Group Roadmap page, which probes `/actuator/health` and `/api/foundation/info` live.
+`npm install` is only needed the first time or after frontend dependencies change. Open `http://localhost:3000`.
 
-Build and lint verification:
+### Local service addresses
+
+| Service | Address | Local development details |
+|---|---|---|
+| Web frontend | `http://localhost:3000` | Next.js |
+| Backend API | `http://localhost:8080` | Spring Boot |
+| PostgreSQL | `localhost:5432` | Database `scentstation`, user `scent`, password `scent` |
+| MQTT broker | `localhost:1883` | Eclipse Mosquitto |
+
+To stop the backend and frontend, press `Ctrl+C` in their terminals. To stop the Docker services from the repository root:
 
 ```bash
-cd frontend
-npm run lint
-npm run build
+docker compose down
 ```
 
----
+This keeps the database volume. Do not use `docker compose down -v` unless you intend to delete local database data.
 
-## 5. Development Seed Accounts
+## Development accounts
 
-Flyway migration `V5__seed.sql` (plus the platform super administrator created by earlier migrations) seeds local development accounts. All seeded development accounts share the password **`Admin@12345`** (development/testing only):
+Flyway migration `V5__seed.sql` seeds the following local accounts. All share the password **`Admin@12345`** (development/testing only).
 
-| Email | Role | Brand Scope |
+| Email | Role | Brand scope |
 |---|---|---|
 | `admin@scentstation.local` | `PLATFORM_SUPER_ADMIN` | Platform-wide |
 | `admin@maisonaroma.local` | `BRAND_ADMIN` | Maison Aroma |
@@ -132,18 +76,56 @@ Flyway migration `V5__seed.sql` (plus the platform super administrator created b
 | `tech@lumierescents.local` | `TECHNICIAN` | Lumiere Scents |
 | `stock@lumierescents.local` | `INVENTORY_STAFF` | Lumiere Scents |
 
----
+## Optional development commands
 
-## 6. Simulation & Scope Disclaimers
+Run these when needed; they are not required to start the full project.
 
-- **Local MQTT without TLS:** Local development uses an unencrypted Mosquitto broker (`tcp://localhost:1883`) defined in `mosquitto.conf` and `docker-compose.yml`. Command authenticity is still enforced via HMAC-SHA256 signatures (`MQTT_COMMAND_SECRET`).
-- **Java Device Simulator:** The `simulator/` module implements the kiosk device tier in software over the identical MQTT contract used by physical hardware, allowing repeatable testing of normal dispenses and failure/timeout scenarios.
-- **Simulated Payments & Refunds (Dev/Test Only):** QR payments (`FAKEPAY`) and refund callbacks are simulated via HMAC-signed webhooks and dev-only simulation endpoints; no real payment gateway or monetary settlement is connected.
+### Check the running backend
 
----
+```bash
+curl http://localhost:8080/actuator/health
+curl http://localhost:8080/api/foundation/info
+```
 
-## 7. Architecture & Baseline Documentation
+### Run tests and production builds
 
-- [Schema Baseline (`V1`–`V7`)](docs/rewrite-main/schema-baseline.md)
-- [Canonical OpenAPI 3.0.3 Contract](docs/rewrite-main/openapi.yaml)
-- [Open Questions & Decisions](docs/rewrite-main/open-questions.md)
+```bash
+cd backend
+mvn test
+```
+
+```bash
+cd simulator
+mvn test
+mvn package
+```
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+### Run the device simulator
+
+Build the simulator first using the commands above. Then, in its own terminal, run it against the local Mosquitto broker:
+
+```bash
+cd simulator
+java -jar target/simulator.jar --device=KIOSK-001
+```
+
+The simulator device ID must match a machine configured in the database. Its command-signing secret must match the backend's `MQTT_COMMAND_SECRET`.
+
+## Configuration and development notes
+
+- Local defaults are defined in `backend/src/main/resources/application.yml` and `docker-compose.yml`. `.env.example` documents the available environment variables; Spring Boot does not load a `.env` file automatically, so set variables in the backend process environment when overriding defaults. Never commit real credentials or production secrets.
+- Local MQTT uses unencrypted TCP (`tcp://localhost:1883`). Dispense commands are still authenticated with HMAC-SHA256 signatures using `MQTT_COMMAND_SECRET`.
+- The Java simulator implements the kiosk device tier over the same MQTT contract as physical hardware, supporting repeatable normal and failure/timeout scenarios.
+- QR payments (`FAKEPAY`) and refund callbacks use simulated webhooks and development-only endpoints. No real payment gateway or monetary settlement is connected.
+
+## Architecture and baseline documentation
+
+- [Schema baseline (`V1`–`V7`)](docs/rewrite-main/schema-baseline.md)
+- [Canonical OpenAPI 3.0.3 contract](docs/rewrite-main/openapi.yaml)
+- [Open questions and decisions](docs/rewrite-main/open-questions.md)

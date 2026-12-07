@@ -241,7 +241,7 @@ function walkAndTranslate(root: Node, lang: Language) {
       parentTag !== "STYLE" &&
       parentTag !== "CODE" &&
       parentTag !== "PRE" &&
-      !node.parentElement?.hasAttribute("data-no-i18n")
+      !node.parentElement?.closest("[data-no-i18n]")
     ) {
       translateTextNode(node as Text, lang);
     }

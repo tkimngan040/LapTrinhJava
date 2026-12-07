@@ -6,7 +6,6 @@ import { useI18n } from "@/lib/i18n";
 
 const NAV_ITEMS = [
   { href: "/dashboard", vi: "Tổng quan", en: "Dashboard" },
-  { href: "/kiosk", vi: "Kiosk", en: "Kiosk" },
   { href: "/machines", vi: "Đội máy", en: "Machines" },
   { href: "/products", vi: "Sản phẩm", en: "Products" },
   { href: "/inventory", vi: "Tồn kho", en: "Inventory" },
@@ -26,6 +25,10 @@ const NAV_ITEMS = [
 export function TopNav() {
   const pathname = usePathname();
   const { lang, setLang } = useI18n();
+
+  if (pathname === "/kiosk" || pathname?.startsWith("/kiosk/")) {
+    return null;
+  }
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#0B0D14]/95 backdrop-blur">

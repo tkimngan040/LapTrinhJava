@@ -9,11 +9,12 @@ import {
   CreditCard,
   HelpCircle,
   Loader2,
-  RefreshCw,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import { ApiClientError } from "@/lib/api";
+import { useI18n, type Language } from "@/lib/i18n";
 import {
   cancelKioskOrder,
   createKioskOrder,
@@ -26,7 +27,7 @@ import {
 } from "@/lib/kiosk-api";
 import type { OrderStatus } from "@/lib/types";
 
-const PRESET_DEVICES = ["ma-device-001", "ls-device-001", "ma-device-002"] as const;
+const DEFAULT_DEVICE_ID = "ma-device-001";
 
 const ACTIVE_POLL_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
   "PENDING",
@@ -34,26 +35,47 @@ const ACTIVE_POLL_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
   "DISPENSING",
 ]);
 
-function formatError(err: unknown): string {
+const TERMINAL_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
+  "DISPENSED",
+  "UNCERTAIN",
+  "FAILED",
+  "EXPIRED",
+  "CANCELLED",
+  "REFUNDED",
+]);
+
+const UNSUCCESSFUL_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
+  "UNCERTAIN",
+  "FAILED",
+  "EXPIRED",
+  "CANCELLED",
+  "REFUNDED",
+]);
+
+function formatError(err: unknown, lang: Language): string {
   if (err instanceof ApiClientError) {
-    if (err.status === 401) {
-      return "Authentication required for dev payment simulation. Sign in first or send a signed webhook to /api/payments/webhook.";
-    }
-    return err.status > 0
-      ? `[${err.status} ${err.code}] ${err.message}`
-      : err.message;
+    return lang === "vi"
+      ? err.status >= 500
+        ? "Hệ thống đang gặp sự cố. Vui lòng thử lại sau."
+        : "Không thể hoàn tất yêu cầu. Vui lòng thử lại hoặc nhờ nhân viên hỗ trợ."
+      : err.status >= 500
+        ? "The service is temporarily unavailable. Please try again."
+        : "We couldn't complete your request. Please try again or ask a staff member for help.";
   }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return "Unexpected error occurred.";
+  return lang === "vi"
+    ? "Đã có lỗi xảy ra. Vui lòng thử lại."
+    : "Something went wrong. Please try again.";
 }
 
-function formatPrice(amount: number | null, currency: string): string {
+function formatPrice(
+  amount: number | null,
+  currency: string,
+  lang: Language
+): string {
   if (amount === null) {
     return "—";
   }
-  return new Intl.NumberFormat("vi-VN").format(amount) + " " + currency;
+  return new Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US").format(amount) + " " + currency;
 }
 
 function statusBadgeClass(status: OrderStatus): string {
@@ -85,22 +107,23 @@ interface ProgressStep {
   error: boolean;
 }
 
-function buildSteps(status: OrderStatus): ProgressStep[] {
+function buildSteps(status: OrderStatus, lang: Language): ProgressStep[] {
   const isTerminalError =
     status === "FAILED" || status === "CANCELLED" || status === "EXPIRED";
   const isUncertain = status === "UNCERTAIN";
+  const isVietnamese = lang === "vi";
 
   return [
     {
       key: "PENDING",
-      label: "Order Created",
+      label: isVietnamese ? "Tạo đơn" : "Order created",
       reached: true,
       active: status === "PENDING",
       error: status === "CANCELLED" || status === "EXPIRED",
     },
     {
       key: "PAID",
-      label: "Paid",
+      label: isVietnamese ? "Thanh toán" : "Payment",
       reached:
         status === "PAID" ||
         status === "DISPENSING" ||
@@ -113,7 +136,7 @@ function buildSteps(status: OrderStatus): ProgressStep[] {
     },
     {
       key: "DISPENSING",
-      label: "Dispensing",
+      label: isVietnamese ? "Chuẩn bị" : "Preparing sample",
       reached:
         status === "DISPENSING" ||
         status === "DISPENSED" ||
@@ -126,12 +149,12 @@ function buildSteps(status: OrderStatus): ProgressStep[] {
     {
       key: "OUTCOME",
       label: isUncertain
-        ? "Uncertain (Review)"
+        ? isVietnamese ? "Cần hỗ trợ" : "Staff assistance"
         : isTerminalError
-          ? status
+          ? isVietnamese ? "Chưa hoàn tất" : "Not completed"
           : status === "REFUNDED"
-            ? "Refunded"
-            : "Dispensed",
+            ? isVietnamese ? "Đã hoàn tiền" : "Refunded"
+            : isVietnamese ? "Hoàn tất" : "Complete",
       reached:
         status === "DISPENSED" ||
         isTerminalError ||
@@ -148,17 +171,20 @@ function buildSteps(status: OrderStatus): ProgressStep[] {
 }
 
 export default function KioskPage() {
-  const [deviceInput, setDeviceInput] = useState<string>("ma-device-001");
-  const [activeDeviceId, setActiveDeviceId] = useState<string>("ma-device-001");
+  const { lang, setLang, t } = useI18n();
+  const [activeDeviceId, setActiveDeviceId] =
+    useState<string>(DEFAULT_DEVICE_ID);
   const [menu, setMenu] = useState<KioskMenuResponse | null>(null);
   const [loadingMenu, setLoadingMenu] = useState<boolean>(true);
-  const [menuError, setMenuError] = useState<string | null>(null);
+  const [menuError, setMenuError] = useState<unknown>(null);
 
   const [activeOrder, setActiveOrder] = useState<OrderResponse | null>(null);
   const [creatingSlotId, setCreatingSlotId] = useState<number | null>(null);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const activeOrderId = activeOrder?.orderId;
+  const activeOrderStatus = activeOrder?.status;
 
   const loadMenu = useCallback(
     async (deviceId: string, signal?: AbortSignal) => {
@@ -172,7 +198,7 @@ export default function KioskPage() {
       } catch (err) {
         if (!signal?.aborted) {
           setMenu(null);
-          setMenuError(formatError(err));
+          setMenuError(err);
         }
       } finally {
         if (!signal?.aborted) {
@@ -184,6 +210,15 @@ export default function KioskPage() {
   );
 
   useEffect(() => {
+    const configuredDeviceId = new URLSearchParams(window.location.search)
+      .get("deviceId")
+      ?.trim();
+    if (configuredDeviceId) {
+      setActiveDeviceId(configuredDeviceId);
+    }
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     void loadMenu(activeDeviceId, controller.signal);
     return () => controller.abort();
@@ -191,7 +226,11 @@ export default function KioskPage() {
 
   // Poll order status while order is in PENDING / PAID / DISPENSING
   useEffect(() => {
-    if (!activeOrder || !ACTIVE_POLL_STATUSES.has(activeOrder.status)) {
+    if (
+      activeOrderId === undefined ||
+      !activeOrderStatus ||
+      !ACTIVE_POLL_STATUSES.has(activeOrderStatus)
+    ) {
       return;
     }
 
@@ -199,7 +238,7 @@ export default function KioskPage() {
     const intervalId = window.setInterval(async () => {
       try {
         const updated = await getKioskOrderStatus(
-          activeOrder.orderId,
+          activeOrderId,
           controller.signal
         );
         if (!controller.signal.aborted) {
@@ -214,16 +253,29 @@ export default function KioskPage() {
       controller.abort();
       window.clearInterval(intervalId);
     };
-  }, [activeOrder?.orderId, activeOrder?.status]);
+  }, [activeOrderId, activeOrderStatus]);
 
   // 1-second countdown ticker while PENDING
   useEffect(() => {
-    if (!activeOrder || activeOrder.status !== "PENDING") {
+    if (activeOrderStatus !== "PENDING") {
       return;
     }
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [activeOrder?.orderId, activeOrder?.status]);
+  }, [activeOrderId, activeOrderStatus]);
+
+  useEffect(() => {
+    if (
+      activeOrderId === undefined ||
+      !activeOrderStatus ||
+      !TERMINAL_ORDER_STATUSES.has(activeOrderStatus)
+    ) {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => setActiveOrder(null), 10_000);
+    return () => window.clearTimeout(timeout);
+  }, [activeOrderId, activeOrderStatus]);
 
   const remainingSeconds = useMemo(() => {
     if (!activeOrder || activeOrder.status !== "PENDING") {
@@ -235,17 +287,6 @@ export default function KioskPage() {
     }
     return Math.max(0, Math.floor((expiresMs - nowMs) / 1000));
   }, [activeOrder, nowMs]);
-
-  const handleSelectDevice = (deviceId: string) => {
-    const trimmed = deviceId.trim();
-    if (!trimmed) {
-      return;
-    }
-    setDeviceInput(trimmed);
-    setActiveDeviceId(trimmed);
-    setActiveOrder(null);
-    setActionError(null);
-  };
 
   const handleCreateOrder = async (slot: KioskSlotItem) => {
     if (!menu) {
@@ -261,7 +302,7 @@ export default function KioskPage() {
       setActiveOrder(created);
       setNowMs(Date.now());
     } catch (err) {
-      setActionError(formatError(err));
+      setActionError(err);
     } finally {
       setCreatingSlotId(null);
     }
@@ -278,7 +319,7 @@ export default function KioskPage() {
       const updated = await getKioskOrderStatus(activeOrder.orderId);
       setActiveOrder(updated);
     } catch (err) {
-      setActionError(formatError(err));
+      setActionError(err);
     } finally {
       setActionBusy(false);
     }
@@ -294,110 +335,168 @@ export default function KioskPage() {
       const cancelled = await cancelKioskOrder(activeOrder.orderId);
       setActiveOrder(cancelled);
     } catch (err) {
-      setActionError(formatError(err));
+      setActionError(err);
     } finally {
       setActionBusy(false);
     }
   };
 
-  const steps = activeOrder ? buildSteps(activeOrder.status) : [];
+  const steps = activeOrder ? buildSteps(activeOrder.status, lang) : [];
+  const showUnsuccessfulOrderPopup =
+    activeOrder !== null &&
+    UNSUCCESSFUL_ORDER_STATUSES.has(activeOrder.status);
+  const visibleSlots = menu?.slots.filter((slot) => slot.productName) ?? [];
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
-      <header className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-6 md:flex-row md:items-center">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-amber-400">
-            S15 · ScentStation Kiosk
+    <main data-no-i18n className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-5 py-8 sm:px-8 sm:py-10">
+      <header className="flex flex-col gap-2 border-b border-slate-800 pb-6">
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-400">
+            ScentStation
           </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-slate-50">
-            Perfume Sampling Kiosk
+          <div
+            className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 text-[11px] font-semibold"
+            role="group"
+            aria-label={t("Chọn ngôn ngữ", "Choose language")}
+          >
+            <button
+              type="button"
+              onClick={() => setLang("vi")}
+              aria-pressed={lang === "vi"}
+              className={`rounded-md px-2 py-1 transition-colors ${
+                lang === "vi"
+                  ? "bg-amber-400 text-slate-950"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              VI
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang("en")}
+              aria-pressed={lang === "en"}
+              className={`rounded-md px-2 py-1 transition-colors ${
+                lang === "en"
+                  ? "bg-amber-400 text-slate-950"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              EN
+            </button>
+          </div>
+        </div>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-50 sm:text-4xl">
+            {t("Khám phá mùi hương", "Discover your fragrance")}
           </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Select a fragrance slot, scan the QR code to pay, and watch the live
-            dispense status.
+          <p className="mt-2 text-sm text-slate-400">
+            {t(
+              "Chọn mùi hương bạn yêu thích và trải nghiệm ngay tại đây.",
+              "Choose your favorite fragrance and enjoy a sample."
+            )}
           </p>
         </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSelectDevice(deviceInput);
-          }}
-          className="flex flex-wrap items-center gap-2"
-        >
-          <input
-            type="text"
-            value={deviceInput}
-            onChange={(e) => setDeviceInput(e.target.value)}
-            placeholder="Device ID (e.g. KIOSK-001)"
-            aria-label="Kiosk Device ID"
-            className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={loadingMenu}
-            className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${loadingMenu ? "animate-spin" : ""}`}
-            />
-            Load Menu
-          </button>
-        </form>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-          Quick Devices:
-        </span>
-        {PRESET_DEVICES.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            onClick={() => handleSelectDevice(preset)}
-            className={`rounded-md border px-2.5 py-1 font-mono text-xs transition ${
-              activeDeviceId === preset
-                ? "border-amber-400 bg-amber-400/15 text-amber-300"
-                : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
-            }`}
-          >
-            {preset}
-          </button>
-        ))}
-      </div>
-
-      {actionError && (
+      {actionError !== null && (
         <div
           role="alert"
           className="flex items-start gap-3 rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200"
         >
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
-          <p>{actionError}</p>
+          <p>{formatError(actionError, lang)}</p>
         </div>
       )}
 
-      {activeOrder && (
+      {showUnsuccessfulOrderPopup && activeOrder && (
+        <div
+          className="pointer-events-none fixed right-4 top-4 z-50 w-[calc(100vw-2rem)] max-w-md"
+          role="alert"
+          aria-labelledby="kiosk-order-result-title"
+          aria-describedby="kiosk-order-result-message"
+          aria-atomic="true"
+        >
+          <section className="pointer-events-auto relative rounded-2xl border border-rose-500/40 bg-slate-900 p-3 pr-10 text-rose-100 shadow-2xl shadow-black/50">
+            <button
+              type="button"
+              onClick={() => setActiveOrder(null)}
+              aria-label={t("Đóng thông báo", "Close notification")}
+              className="absolute right-2 top-2 rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="flex items-start gap-3">
+              <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+              <div>
+                <h2
+                  id="kiosk-order-result-title"
+                  className="text-base font-semibold leading-5 text-rose-100"
+                >
+                  {activeOrder.status === "UNCERTAIN"
+                    ? t("Cần nhân viên hỗ trợ", "Staff assistance needed")
+                    : activeOrder.status === "REFUNDED"
+                      ? t("Đã hoàn tiền", "Payment refunded")
+                      : t("Đơn hàng chưa hoàn tất", "Order not completed")}
+                </h2>
+                <p
+                  id="kiosk-order-result-message"
+                  className="mt-1 text-xs leading-4 text-slate-300"
+                >
+                  {activeOrder.status === "UNCERTAIN"
+                    ? t(
+                        "Chưa thể xác nhận kết quả lấy mẫu. Vui lòng nhờ nhân viên hỗ trợ.",
+                        "We couldn't confirm the sample result. Please ask a staff member for help."
+                      )
+                    : activeOrder.status === "REFUNDED"
+                      ? t(
+                          "Khoản thanh toán đã được hoàn lại. Vui lòng nhờ nhân viên hỗ trợ nếu bạn cần thêm thông tin.",
+                          "Your payment has been refunded. Please ask a staff member if you need more information."
+                        )
+                      : t(
+                          "Giao dịch không thành công. Vui lòng thử lại hoặc nhờ nhân viên hỗ trợ.",
+                          "The transaction wasn't completed. Please try again or ask a staff member for help."
+                        )}
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {activeOrder && !showUnsuccessfulOrderPopup && (
         <section
-          aria-label="Active Order"
+          aria-label={t("Đơn hàng hiện tại", "Current order")}
           className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
             <div>
               <div className="flex items-center gap-3">
                 <h2 className="text-lg font-semibold text-slate-100">
-                  Order #{activeOrder.orderId}
+                  {t("Trạng thái đơn hàng", "Order status")}
                 </h2>
                 <span
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${statusBadgeClass(
                     activeOrder.status
                   )}`}
                 >
-                  {activeOrder.status}
+                  {activeOrder.status === "PENDING"
+                    ? t("Chờ thanh toán", "Awaiting payment")
+                    : activeOrder.status === "PAID"
+                      ? t("Đã thanh toán", "Paid")
+                      : activeOrder.status === "DISPENSING"
+                        ? t("Đang chuẩn bị", "Preparing")
+                        : activeOrder.status === "DISPENSED"
+                          ? t("Hoàn tất", "Complete")
+                          : activeOrder.status === "UNCERTAIN"
+                            ? t("Cần hỗ trợ", "Staff assistance")
+                            : activeOrder.status === "REFUNDED"
+                              ? t("Đã hoàn tiền", "Refunded")
+                              : t("Đơn hàng đã kết thúc", "Order ended")}
                 </span>
               </div>
-              <p className="mt-1 font-mono text-xs text-slate-400">
-                Payment Ref: {activeOrder.paymentRef} · Amount:{" "}
-                {formatPrice(activeOrder.priceSnapshot, activeOrder.currency)}
+              <p className="mt-1 text-sm text-slate-400">
+                {t("Tổng thanh toán: ", "Total: ")}
+                {formatPrice(activeOrder.priceSnapshot, activeOrder.currency, lang)}
               </p>
             </div>
 
@@ -407,7 +506,7 @@ export default function KioskPage() {
                 onClick={() => setActiveOrder(null)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
               >
-                New Order
+                {t("Chọn mùi hương khác", "Choose another fragrance")}
               </button>
             )}
           </div>
@@ -452,21 +551,19 @@ export default function KioskPage() {
               <div className="flex flex-col justify-between gap-4">
                 <div className="space-y-2">
                   <p className="text-sm font-medium text-slate-200">
-                    Scan QR code to pay{" "}
+                    {t("Quét mã QR để thanh toán ", "Scan the QR code to pay ")}
                     <span className="text-amber-300">
                       {formatPrice(
                         activeOrder.priceSnapshot,
-                        activeOrder.currency
+                        activeOrder.currency,
+                        lang
                       )}
                     </span>
-                  </p>
-                  <p className="break-all rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-400">
-                    {activeOrder.qrPayload}
                   </p>
                   {remainingSeconds !== null && (
                     <p className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                       <Clock className="h-3.5 w-3.5 text-amber-400" />
-                      Expires in{" "}
+                      {t("Mã thanh toán hết hạn sau ", "Payment expires in ")}
                       <span className="font-mono font-semibold text-slate-200">
                         {Math.floor(remainingSeconds / 60)}:
                         {String(remainingSeconds % 60).padStart(2, "0")}
@@ -483,15 +580,9 @@ export default function KioskPage() {
                     className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
                   >
                     <CreditCard className="h-4 w-4" />
-                    {actionBusy ? "Processing..." : "Simulate Payment (Dev)"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => void handleSimulatePayment(false)}
-                    className="inline-flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
-                  >
-                    Simulate Payment Failed
+                    {actionBusy
+                      ? t("Đang xử lý...", "Processing...")
+                      : t("Thanh toán demo", "Demo payment")}
                   </button>
                   <button
                     type="button"
@@ -499,7 +590,7 @@ export default function KioskPage() {
                     onClick={() => void handleCancelOrder()}
                     className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
                   >
-                    Cancel Order
+                    {t("Hủy đơn", "Cancel order")}
                   </button>
                 </div>
               </div>
@@ -510,8 +601,10 @@ export default function KioskPage() {
             <div className="mt-5 flex items-center gap-3 rounded-xl border border-indigo-500/30 bg-indigo-950/30 p-4 text-sm text-indigo-200">
               <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
               <span>
-                Dispense command sent to machine. Waiting for device
-                confirmation...
+                {t(
+                  "Đang chuẩn bị mẫu thử. Vui lòng chờ trong giây lát...",
+                  "Your sample is being prepared. Please wait..."
+                )}
               </span>
             </div>
           )}
@@ -519,7 +612,12 @@ export default function KioskPage() {
           {activeOrder.status === "DISPENSED" && (
             <div className="mt-5 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4 text-sm text-emerald-200">
               <CheckCircle2 className="h-5 w-5 text-emerald-400" />
-              <span>Fragrance dispensed! Enjoy your scent sample.</span>
+              <span>
+                {t(
+                  "Mẫu thử đã sẵn sàng. Chúc bạn có trải nghiệm thú vị!",
+                  "Your sample is ready. Enjoy your fragrance!"
+                )}
+              </span>
             </div>
           )}
 
@@ -528,13 +626,11 @@ export default function KioskPage() {
               <HelpCircle className="mt-0.5 h-5 w-5 shrink-0 text-orange-400" />
               <div>
                 <p className="font-semibold">
-                  Dispense outcome is uncertain — queued for operator review.
+                  {t(
+                    "Chưa thể xác nhận kết quả. Vui lòng nhờ nhân viên hỗ trợ.",
+                    "We couldn't confirm the result. Please ask a staff member for help."
+                  )}
                 </p>
-                {activeOrder.failureReason && (
-                  <p className="mt-1 text-xs text-orange-300/80">
-                    {activeOrder.failureReason}
-                  </p>
-                )}
               </div>
             </div>
           )}
@@ -546,75 +642,49 @@ export default function KioskPage() {
               <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
               <div>
                 <p className="font-semibold">
-                  Order ended with status {activeOrder.status}.
+                  {t(
+                    "Đơn hàng chưa hoàn tất. Bạn có thể thử lại hoặc nhờ nhân viên hỗ trợ.",
+                    "Your order wasn't completed. Please try again or ask a staff member for help."
+                  )}
                 </p>
-                {activeOrder.failureReason && (
-                  <p className="mt-1 text-xs text-rose-300/80">
-                    {activeOrder.failureReason}
-                  </p>
-                )}
               </div>
             </div>
           )}
         </section>
       )}
 
-      {loadingMenu ? (
+      {activeOrder && ACTIVE_POLL_STATUSES.has(activeOrder.status) ? null : loadingMenu ? (
         <div className="flex items-center justify-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/50 py-16 text-sm text-slate-400">
           <Loader2 className="h-5 w-5 animate-spin text-amber-400" />
-          Loading menu for {activeDeviceId}...
+          {t("Đang tải danh sách mùi hương...", "Loading fragrances...")}
         </div>
       ) : menuError ? (
         <div
           role="alert"
           className="rounded-2xl border border-rose-500/40 bg-rose-950/20 p-6 text-sm text-rose-200"
         >
-          <p className="font-semibold">Could not load kiosk menu</p>
-          <p className="mt-1 font-mono text-xs text-rose-300/90">{menuError}</p>
+          <p className="font-semibold">
+            {t("Chưa thể tải danh sách mùi hương", "Couldn't load fragrances")}
+          </p>
+          <p className="mt-1">{formatError(menuError, lang)}</p>
         </div>
-      ) : !menu || menu.slots.length === 0 ? (
+      ) : !menu || visibleSlots.length === 0 ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-          No fragrance slots are configured on machine{" "}
-          <span className="font-mono text-slate-200">{activeDeviceId}</span>.
+          {t(
+            "Hiện chưa có mùi hương khả dụng. Vui lòng quay lại sau hoặc nhờ nhân viên hỗ trợ.",
+            "No fragrances are available right now. Please come back later or ask a staff member for help."
+          )}
         </div>
       ) : (
-        <section aria-label="Fragrance Menu" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono font-semibold text-slate-100">
-                {menu.deviceId}
-              </span>
-              <span className="text-slate-500">SN: {menu.serialNumber}</span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-mono ${
-                  menu.connectivityStatus === "ONLINE"
-                    ? "bg-emerald-500/15 text-emerald-300"
-                    : "bg-rose-500/15 text-rose-300"
-                }`}
-              >
-                {menu.connectivityStatus}
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-mono ${
-                  menu.operatingStatus === "ACTIVE"
-                    ? "bg-sky-500/15 text-sky-300"
-                    : "bg-amber-500/15 text-amber-300"
-                }`}
-              >
-                {menu.operatingStatus}
-              </span>
-            </div>
-            <span className="text-slate-400">
-              {menu.acceptingOrders
-                ? "Accepting orders"
-                : "Temporarily unavailable"}
-            </span>
-          </div>
-
+        <section
+          aria-label={t("Danh sách mùi hương", "Fragrance menu")}
+          className="space-y-4"
+        >
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {menu.slots.map((slot) => {
+            {visibleSlots.map((slot) => {
               const isCreating = creatingSlotId === slot.slotId;
               const disabled =
+                !menu.acceptingOrders ||
                 !slot.available ||
                 isCreating ||
                 (activeOrder !== null &&
@@ -627,24 +697,15 @@ export default function KioskPage() {
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
-                        Slot #{slot.slotNumber}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[11px] ${
-                          slot.available
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-slate-800 text-slate-500"
-                        }`}
-                      >
-                        {slot.status}
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">
+                        {t("Mẫu thử", "Sample")}
                       </span>
                     </div>
 
                     <div className="mt-4 flex items-center gap-2">
                       <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
                       <h3 className="text-base font-semibold text-slate-100">
-                        {slot.productName ?? "Empty Slot"}
+                        {slot.productName}
                       </h3>
                     </div>
 
@@ -663,9 +724,11 @@ export default function KioskPage() {
 
                   <div className="mt-6 space-y-3 border-t border-slate-800 pt-4">
                     <div className="flex items-baseline justify-between">
-                      <span className="text-xs text-slate-500">Per spray</span>
+                      <span className="text-xs text-slate-500">
+                        {t("Giá mỗi lần xịt", "Price per spray")}
+                      </span>
                       <span className="font-mono text-base font-bold text-slate-50">
-                        {formatPrice(slot.price, slot.currency)}
+                        {formatPrice(slot.price, slot.currency, lang)}
                       </span>
                     </div>
 
@@ -676,10 +739,12 @@ export default function KioskPage() {
                       className="w-full rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
                     >
                       {isCreating
-                        ? "Creating Order..."
-                        : slot.available
-                          ? "Select & Pay"
-                          : "Unavailable"}
+                        ? t("Đang tạo đơn...", "Creating order...")
+                        : !menu.acceptingOrders
+                          ? t("Tạm thời chưa phục vụ", "Temporarily unavailable")
+                          : slot.available
+                            ? t("Chọn mùi hương", "Choose fragrance")
+                            : t("Tạm hết", "Out of stock")}
                     </button>
                   </div>
                 </article>

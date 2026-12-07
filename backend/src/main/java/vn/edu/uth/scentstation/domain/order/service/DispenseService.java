@@ -234,6 +234,11 @@ public class DispenseService implements DiagnosticDispatcher {
         }
 
         DispenseCommand command = optionalCommand.get();
+        if (!isFromCommandDevice(command, deviceId, payload)) {
+            log.warn("Ignoring ACK for command {} from unexpected device {}",
+                    command.getCommandReference(), deviceId);
+            return;
+        }
         if (TERMINAL_STATUSES.contains(command.getStatus())) {
             log.debug("Ignoring ACK for already-terminal command {} (status={})",
                     command.getCommandReference(), command.getStatus());
@@ -277,6 +282,11 @@ public class DispenseService implements DiagnosticDispatcher {
         }
 
         DispenseCommand command = optionalCommand.get();
+        if (!isFromCommandDevice(command, deviceId, payload)) {
+            log.warn("Ignoring RESULT for command {} from unexpected device {}",
+                    command.getCommandReference(), deviceId);
+            return;
+        }
         // NFR3.4 idempotency: if the command is already in a terminal state, ignore duplicate results
         if (TERMINAL_STATUSES.contains(command.getStatus())) {
             log.info("Ignoring duplicate RESULT for terminal command {} (status={})",
@@ -300,7 +310,11 @@ public class DispenseService implements DiagnosticDispatcher {
             boolean inventoryFailed = false;
             String inventoryError = null;
 
-            if (inventoryConsumption != null && !Boolean.TRUE.equals(command.getInventoryApplied())) {
+            if (inventoryConsumption == null) {
+                inventoryFailed = true;
+                inventoryError = "Inventory consumption handler is unavailable";
+                log.error("{} for command {}", inventoryError, command.getCommandReference());
+            } else if (!Boolean.TRUE.equals(command.getInventoryApplied())) {
                 try {
                     inventoryConsumption.recordConfirmedSpray(command.getCommandId());
                     command.setInventoryApplied(true);
@@ -430,6 +444,20 @@ public class DispenseService implements DiagnosticDispatcher {
             return dispenseCommandRepository.findByCommandReference(commandReference);
         }
         return Optional.empty();
+    }
+
+    private boolean isFromCommandDevice(DispenseCommand command, String topicDeviceId, JsonNode payload) {
+        String payloadDeviceId = textOrNull(payload, "deviceId");
+        if (topicDeviceId == null || topicDeviceId.isBlank()
+                || payloadDeviceId == null
+                || !topicDeviceId.trim().equals(payloadDeviceId.trim())) {
+            return false;
+        }
+
+        return machineRepository.findById(command.getMachineId())
+                .map(machine -> machine.getDeviceId() != null
+                        && topicDeviceId.trim().equals(machine.getDeviceId().trim()))
+                .orElse(false);
     }
 
     private String textOrNull(JsonNode node, String field) {

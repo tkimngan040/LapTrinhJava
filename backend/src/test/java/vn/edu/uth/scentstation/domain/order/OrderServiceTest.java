@@ -338,6 +338,52 @@ class OrderServiceTest {
     }
 
     @Test
+    void ignoresAckAndResultFromUnexpectedDevice() {
+        OrderResponse created = orderService.createOrder(new CreateOrderRequest("KIOSK-001", 5L));
+        paymentService.handleWebhook(signedCallback("PROV-WRONG-DEVICE", created.paymentRef(),
+                new BigDecimal("25000.00"), "VND", "SUCCEEDED"));
+        DispenseCommand cmd = savedCommands.get(0);
+
+        ObjectNode ack = objectMapper.createObjectNode()
+                .put("deviceId", "KIOSK-001")
+                .put("idempotencyKey", cmd.getIdempotencyKey())
+                .put("accepted", true);
+        dispenseService.handleAck("OTHER-KIOSK", ack);
+        assertThat(cmd.getStatus()).isEqualTo(DispenseService.STATUS_ISSUED);
+
+        ObjectNode result = objectMapper.createObjectNode()
+                .put("deviceId", "OTHER-KIOSK")
+                .put("idempotencyKey", cmd.getIdempotencyKey())
+                .put("success", true)
+                .put("resultCode", "OK");
+        dispenseService.handleResult("KIOSK-001", result);
+
+        assertThat(cmd.getStatus()).isEqualTo(DispenseService.STATUS_ISSUED);
+        assertThat(savedOrders.get(0).getStatus()).isEqualTo(OrderService.STATUS_DISPENSING);
+        verify(inventoryConsumption, times(0)).recordConfirmedSpray(cmd.getCommandId());
+    }
+
+    @Test
+    void successfulDispenseWithoutInventoryIntegrationRequiresReview() {
+        OrderResponse created = orderService.createOrder(new CreateOrderRequest("KIOSK-001", 5L));
+        paymentService.handleWebhook(signedCallback("PROV-NO-INVENTORY", created.paymentRef(),
+                new BigDecimal("25000.00"), "VND", "SUCCEEDED"));
+        DispenseCommand cmd = savedCommands.get(0);
+        when(inventoryProvider.getIfAvailable()).thenReturn(null);
+
+        ObjectNode result = objectMapper.createObjectNode()
+                .put("deviceId", "KIOSK-001")
+                .put("idempotencyKey", cmd.getIdempotencyKey())
+                .put("success", true)
+                .put("resultCode", "OK");
+        dispenseService.handleResult("KIOSK-001", result);
+
+        assertThat(cmd.getStatus()).isEqualTo(DispenseService.STATUS_SUCCEEDED);
+        assertThat(cmd.getInventoryApplied()).isFalse();
+        assertThat(savedOrders.get(0).getStatus()).isEqualTo(OrderService.STATUS_UNCERTAIN);
+    }
+
+    @Test
     void timeout_transitionsToUncertainWithoutRetry_andRejectsIllegalTransitions() {
         OrderResponse created = orderService.createOrder(new CreateOrderRequest("KIOSK-001", 5L));
         PaymentCallbackRequest callback = signedCallback("PROV-TIMEOUT-1", created.paymentRef(),
