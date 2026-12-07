@@ -166,6 +166,11 @@ public class MaintenanceService {
                         ? machine.getOperatingStatus()
                         : "ACTIVE"
         );
+        if ("CRITICAL".equals(severity) || "CRITICAL".equals(priority)
+                || (linkedAlert != null && "CRITICAL".equals(linkedAlert.getSeverity()))) {
+            machine.setOperatingStatus("MAINTENANCE");
+            machineRepository.save(machine);
+        }
         MaintenanceTicket saved = ticketRepository.save(ticket);
 
         if (linkedAlert != null) {
@@ -347,6 +352,11 @@ public class MaintenanceService {
             throw ApiException.conflict("TICKET_NOT_STARTED",
                     "Start the maintenance ticket before running a diagnostic test");
         }
+        if (ticket.getRepairResult() == null || ticket.getRepairResult().isBlank()
+                || ticket.getRepairedAt() == null) {
+            throw ApiException.conflict("REPAIR_NOT_RECORDED",
+                    "Record a repair result before running a diagnostic test");
+        }
 
         DiagnosticDispatcher dispatcher = diagnosticDispatcherProvider.getIfAvailable();
         if (dispatcher == null) {
@@ -405,16 +415,28 @@ public class MaintenanceService {
                     "Repair notes must be recorded before closing a maintenance ticket");
         }
 
-        if (ticket.getTestCommandId() != null) {
-            Optional<DispenseCommand> cmdOpt = dispenseCommandRepository.findById(ticket.getTestCommandId());
-            if (cmdOpt.isPresent()) {
-                String cmdStatus = cmdOpt.get().getStatus();
-                if (FAILED_COMMAND_STATUSES.contains(cmdStatus)) {
-                    throw ApiException.conflict("DIAGNOSTIC_TEST_FAILED",
-                            "Cannot close ticket because diagnostic test command #" + ticket.getTestCommandId()
-                                    + " ended with status " + cmdStatus);
-                }
-            }
+        if (ticket.getTestCommandId() == null) {
+            throw ApiException.conflict("DIAGNOSTIC_TEST_REQUIRED",
+                    "A device-confirmed diagnostic test is required before closing the ticket");
+        }
+        DispenseCommand command = dispenseCommandRepository.findById(ticket.getTestCommandId())
+                .orElseThrow(() -> ApiException.conflict("DIAGNOSTIC_TEST_NOT_FOUND",
+                        "Diagnostic test command #" + ticket.getTestCommandId() + " was not found"));
+        if (FAILED_COMMAND_STATUSES.contains(command.getStatus())) {
+            throw ApiException.conflict("DIAGNOSTIC_TEST_FAILED",
+                    "Cannot close ticket because diagnostic test command #" + ticket.getTestCommandId()
+                            + " ended with status " + command.getStatus());
+        }
+        if (!"DIAGNOSTIC".equalsIgnoreCase(command.getPurpose())
+                || !"SUCCEEDED".equalsIgnoreCase(command.getStatus())
+                || !Boolean.TRUE.equals(command.getInventoryApplied())
+                || command.getIssuedAt() == null
+                || command.getCompletedAt() == null
+                || ticket.getRepairedAt() == null
+                || !command.getIssuedAt().isAfter(ticket.getRepairedAt())
+                || !command.getCompletedAt().isAfter(ticket.getRepairedAt())) {
+            throw ApiException.conflict("DIAGNOSTIC_TEST_NOT_PASSED",
+                    "The diagnostic must succeed and apply inventory after the latest repair record");
         }
 
         Map<String, Object> before = snapshot(ticket);

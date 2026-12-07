@@ -1,0 +1,75 @@
+﻿diff --git a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/LocationRepository.java b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/LocationRepository.java
+index 230f80f..c758cb6 100644
+--- a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/LocationRepository.java
++++ b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/LocationRepository.java
+@@ -4,10 +4,13 @@
+ package vn.edu.uth.scentstation.domain.catalog;
+ 
+ import java.util.List;
++import java.util.Optional;
+ 
+ import org.springframework.data.jpa.repository.JpaRepository;
+ 
+ public interface LocationRepository extends JpaRepository<Location, Long> {
+ 
+     List<Location> findByBrandIdOrderByNameAsc(Long brandId);
++    // Explicit tenant-scoped lookup for machine assignment.
++    Optional<Location> findByIdAndBrand_Id(Long id, Long brandId);
+ }
+diff --git a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineRepository.java b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineRepository.java
+index 10fa3b2..5d35e60 100644
+--- a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineRepository.java
++++ b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineRepository.java
+@@ -25,4 +25,6 @@ public interface MachineRepository extends JpaRepository<Machine, Long> {
+     List<Machine> findByConnectionStatusNot(ConnectionStatus status);
+ 
+     List<Machine> findByBrandId(Long brandId);
++    // Explicit tenant-scoped lookup for Brand Admin.
++Optional<Machine> findByIdAndBrand_Id(Long id, Long brandId);
+ }
+diff --git a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineSlotRepository.java b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineSlotRepository.java
+index 2ef6f0e..b50e984 100644
+--- a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineSlotRepository.java
++++ b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/MachineSlotRepository.java
+@@ -28,4 +28,9 @@ public interface MachineSlotRepository extends JpaRepository<MachineSlot, Long>
+     Optional<MachineSlot> findByMachineIdAndSlotNumber(Long machineId, int slotNumber);
+ 
+     List<MachineSlot> findByMachineIdOrderBySlotNumberAsc(Long machineId);
++    // Explicitly checks both machine ownership and slot ownership.
++    Optional<MachineSlot> findByIdAndMachine_IdAndBrand_Id(
++            Long id,
++            Long machineId,
++            Long brandId);
+ }
+diff --git a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/Product.java b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/Product.java
+index e6a6ecc..8aad9be 100644
+--- a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/Product.java
++++ b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/Product.java
+@@ -38,7 +38,7 @@ public class Product extends BaseEntity {
+     @Column(nullable = false, length = 160)
+     private String name;
+ 
+-    @Column
++    @Column(columnDefinition = "TEXT")
+     private String description;
+ 
+     @Column(name = "fragrance_notes", length = 300)
+diff --git a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/ProductRepository.java b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/ProductRepository.java
+index b109f12..01f2b82 100644
+--- a/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/ProductRepository.java
++++ b/backend/src/main/java/vn/edu/uth/scentstation/domain/catalog/ProductRepository.java
+@@ -4,6 +4,7 @@
+ package vn.edu.uth.scentstation.domain.catalog;
+ 
+ import java.util.List;
++import java.util.Optional;
+ 
+ import org.springframework.data.jpa.repository.JpaRepository;
+ 
+@@ -12,4 +13,6 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
+     List<Product> findByBrandIdOrderByNameAsc(Long brandId);
+ 
+     List<Product> findByStatus(ProductStatus status);
++
++    Optional<Product> findByIdAndBrand_Id(Long id, Long brandId);
+ }

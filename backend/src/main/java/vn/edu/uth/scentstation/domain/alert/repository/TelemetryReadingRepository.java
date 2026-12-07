@@ -11,4 +11,9 @@ public interface TelemetryReadingRepository extends JpaRepository<TelemetryReadi
     Optional<TelemetryReading> findByMachineIdAndReadingReference(Long machineId, String readingReference);
 
     List<TelemetryReading> findByMachineIdOrderByOccurredAtDesc(Long machineId);
+
+    List<TelemetryReading> findTop2ByMachineIdAndSlotIdOrderByOccurredAtDescReadingIdDesc(
+            Long machineId,
+            Long slotId
+    );
 }

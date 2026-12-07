@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import vn.edu.uth.scentstation.domain.alert.service.AlertService;
 import vn.edu.uth.scentstation.domain.alert.entity.TelemetryReading;
 import vn.edu.uth.scentstation.domain.alert.repository.TelemetryReadingRepository;
 import vn.edu.uth.scentstation.domain.catalog.entity.Machine;
@@ -25,17 +26,20 @@ public class TelemetryListener implements DeviceInboundHandler {
     private final MachineRepository machineRepository;
     private final MachineSlotRepository machineSlotRepository;
     private final TelemetryReadingRepository telemetryReadingRepository;
+    private final AlertService alertService;
     private final Clock clock;
 
     public TelemetryListener(
             MachineRepository machineRepository,
             MachineSlotRepository machineSlotRepository,
             TelemetryReadingRepository telemetryReadingRepository,
+            AlertService alertService,
             Clock clock
     ) {
         this.machineRepository = machineRepository;
         this.machineSlotRepository = machineSlotRepository;
         this.telemetryReadingRepository = telemetryReadingRepository;
+        this.alertService = alertService;
         this.clock = clock;
     }
 
@@ -87,6 +91,9 @@ public class TelemetryListener implements DeviceInboundHandler {
             reading.setReceivedAt(now);
 
             telemetryReadingRepository.save(reading);
+            if (slotId != null) {
+                alertService.evaluateInventoryMismatch(machine.getMachineId(), slotId);
+            }
         } catch (Exception ex) {
             log.warn("Failed to persist telemetry for deviceId={}: {}", deviceId, ex.getMessage());
         }

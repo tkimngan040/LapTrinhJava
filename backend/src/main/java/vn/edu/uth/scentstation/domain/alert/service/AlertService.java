@@ -3,6 +3,7 @@ package vn.edu.uth.scentstation.domain.alert.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uth.scentstation.common.ApiException;
@@ -15,12 +16,18 @@ import vn.edu.uth.scentstation.domain.alert.entity.Alert;
 import vn.edu.uth.scentstation.domain.alert.entity.DeviceEvent;
 import vn.edu.uth.scentstation.domain.alert.entity.Incident;
 import vn.edu.uth.scentstation.domain.alert.entity.Notification;
+import vn.edu.uth.scentstation.domain.alert.entity.TelemetryReading;
 import vn.edu.uth.scentstation.domain.alert.repository.AlertRepository;
 import vn.edu.uth.scentstation.domain.alert.repository.DeviceEventRepository;
 import vn.edu.uth.scentstation.domain.alert.repository.IncidentRepository;
 import vn.edu.uth.scentstation.domain.alert.repository.NotificationRepository;
+import vn.edu.uth.scentstation.domain.alert.repository.TelemetryReadingRepository;
 import vn.edu.uth.scentstation.domain.catalog.entity.Machine;
 import vn.edu.uth.scentstation.domain.catalog.repository.MachineRepository;
+import vn.edu.uth.scentstation.domain.inventory.entity.InventoryBottle;
+import vn.edu.uth.scentstation.domain.inventory.repository.InventoryBottleRepository;
+import vn.edu.uth.scentstation.domain.maintenance.entity.MaintenanceTicket;
+import vn.edu.uth.scentstation.domain.maintenance.repository.MaintenanceTicketRepository;
 import vn.edu.uth.scentstation.domain.user.entity.User;
 import vn.edu.uth.scentstation.domain.user.repository.UserRepository;
 import vn.edu.uth.scentstation.iot.DeviceInboundHandler;
@@ -28,6 +35,8 @@ import vn.edu.uth.scentstation.iot.Topics;
 import vn.edu.uth.scentstation.security.AuthenticatedUser;
 import vn.edu.uth.scentstation.security.TenantContext;
 
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -53,16 +62,23 @@ public class AlertService implements DeviceInboundHandler {
     public static final String TYPE_DOOR_OPEN = "DOOR_OPEN";
     public static final String TYPE_LEAK = "LEAK";
     public static final String TYPE_DISPENSE_FAILED = "DISPENSE_FAILED";
+    public static final String TYPE_INVENTORY_MISMATCH = "INVENTORY_MISMATCH";
 
     public static final String SEVERITY_INFO = "INFO";
     public static final String SEVERITY_WARNING = "WARNING";
     public static final String SEVERITY_CRITICAL = "CRITICAL";
+    private static final BigDecimal SENSOR_MISMATCH_MINIMUM_ML = BigDecimal.TEN;
+    private static final BigDecimal SENSOR_MISMATCH_CAPACITY_RATIO = new BigDecimal("0.10");
+    private static final Duration ALERT_ESCALATION_DELAY = Duration.ofMinutes(15);
 
     private final AlertRepository alertRepository;
     private final DeviceEventRepository deviceEventRepository;
     private final IncidentRepository incidentRepository;
     private final NotificationRepository notificationRepository;
     private final MachineRepository machineRepository;
+    private final InventoryBottleRepository bottleRepository;
+    private final TelemetryReadingRepository telemetryReadingRepository;
+    private final MaintenanceTicketRepository ticketRepository;
     private final UserRepository userRepository;
     private final AuditWriter auditWriter;
     private final Clock clock;
@@ -73,6 +89,9 @@ public class AlertService implements DeviceInboundHandler {
             IncidentRepository incidentRepository,
             NotificationRepository notificationRepository,
             MachineRepository machineRepository,
+            InventoryBottleRepository bottleRepository,
+            TelemetryReadingRepository telemetryReadingRepository,
+            MaintenanceTicketRepository ticketRepository,
             UserRepository userRepository,
             AuditWriter auditWriter,
             Clock clock
@@ -82,6 +101,9 @@ public class AlertService implements DeviceInboundHandler {
         this.incidentRepository = incidentRepository;
         this.notificationRepository = notificationRepository;
         this.machineRepository = machineRepository;
+        this.bottleRepository = bottleRepository;
+        this.telemetryReadingRepository = telemetryReadingRepository;
+        this.ticketRepository = ticketRepository;
         this.userRepository = userRepository;
         this.auditWriter = auditWriter;
         this.clock = clock;
@@ -161,6 +183,12 @@ public class AlertService implements DeviceInboundHandler {
             alert.setIncidentKey(incidentKey);
             alert.setConditionActive(true);
             alert.setReopenCount(0);
+            alert = alertRepository.save(alert);
+        }
+
+        if (requiresMaintenanceTicket(alert)) {
+            MaintenanceTicket ticket = ensureCriticalMaintenanceTicket(alert, machine, now);
+            alert.setMaintenanceTicketId(ticket.getTicketId());
             alert = alertRepository.save(alert);
         }
 
@@ -264,6 +292,166 @@ public class AlertService implements DeviceInboundHandler {
     }
 
     @Transactional
+    public void evaluateInventoryMismatch(Long machineId, Long slotId) {
+        if (machineId == null || slotId == null) {
+            return;
+        }
+
+        String incidentKey = TYPE_INVENTORY_MISMATCH + ":SLOT:" + slotId;
+        List<TelemetryReading> readings =
+                telemetryReadingRepository.findTop2ByMachineIdAndSlotIdOrderByOccurredAtDescReadingIdDesc(
+                        machineId, slotId);
+        Optional<InventoryBottle> bottleOpt = bottleRepository.findBySlotId(slotId);
+
+        if (readings.size() < 2 || bottleOpt.isEmpty()) {
+            clearInventoryMismatchCondition(incidentKey);
+            return;
+        }
+
+        InventoryBottle bottle = bottleOpt.get();
+        if (bottle.getInstalledAt() != null
+                && readings.stream().anyMatch(reading -> reading.getOccurredAt() == null
+                || reading.getOccurredAt().isBefore(bottle.getInstalledAt()))) {
+            clearInventoryMismatchCondition(incidentKey);
+            return;
+        }
+        BigDecimal capacity = bottle.getInitialQuantityMl() != null
+                ? BigDecimal.valueOf(bottle.getInitialQuantityMl())
+                : null;
+        Integer remainingMl = bottle.getRemainingQuantityMl();
+        if (capacity == null || capacity.signum() <= 0 || remainingMl == null) {
+            clearInventoryMismatchCondition(incidentKey);
+            return;
+        }
+
+        if (readings.stream().anyMatch(reading -> reading.getEstimatedRemaining() == null
+                || reading.getEstimatedRemaining().signum() < 0)) {
+            return;
+        }
+
+        boolean bothReadingsMismatch = readings.stream()
+                .allMatch(reading -> isInventoryMismatch(reading.getEstimatedRemaining(), remainingMl, capacity));
+        if (!bothReadingsMismatch) {
+            clearInventoryMismatchCondition(incidentKey);
+            return;
+        }
+
+        BigDecimal latestEstimate = readings.get(0).getEstimatedRemaining();
+        BigDecimal difference = latestEstimate.subtract(BigDecimal.valueOf(remainingMl)).abs();
+        String message = "Slot " + slotId + " inventory mismatch: system has " + remainingMl
+                + " ml, telemetry estimates " + latestEstimate.stripTrailingZeros().toPlainString() + " ml";
+        Alert alert = alertRepository.findByIncidentKeyAndStatusNot(incidentKey, STATUS_RESOLVED)
+                .orElseGet(() -> {
+                    Alert created = new Alert();
+                    created.setBrandId(bottle.getBrandId());
+                    created.setMachineId(machineId);
+                    created.setAlertType(TYPE_INVENTORY_MISMATCH);
+                    created.setSeverity(SEVERITY_WARNING);
+                    created.setStatus(STATUS_OPEN);
+                    created.setCreatedAt(Instant.now(clock));
+                    created.setIncidentKey(incidentKey);
+                    created.setReopenCount(0);
+                    return created;
+                });
+        Map<String, Object> before = alert.getAlertId() == null ? null : snapshot(alert);
+        alert.setSlotId(slotId);
+        alert.setBottleId(bottle.getBottleId());
+        alert.setRemainingQuantityMl(remainingMl);
+        alert.setMessage(message);
+        alert.setConditionActive(true);
+        Alert saved = alertRepository.save(alert);
+
+        if (before == null) {
+            auditWriter.write(new AuditEntry(
+                    null,
+                    "system:telemetry",
+                    bottle.getBrandId(),
+                    "INVENTORY_MISMATCH_DETECTED",
+                    "ALERT",
+                    saved.getAlertId(),
+                    machineId,
+                    "MQTT",
+                    AuditEntry.SEVERITY_WARNING,
+                    null,
+                    Map.of(
+                            "slotId", slotId,
+                            "bottleId", bottle.getBottleId(),
+                            "remainingQuantityMl", remainingMl,
+                            "estimatedRemainingMl", latestEstimate,
+                            "differenceMl", difference
+                    ),
+                    message
+            ));
+        }
+    }
+
+    @Transactional
+    public void clearInventoryMismatchCondition(Long slotId) {
+        if (slotId == null) {
+            return;
+        }
+        clearInventoryMismatchCondition(TYPE_INVENTORY_MISMATCH + ":SLOT:" + slotId);
+    }
+
+    @Scheduled(fixedDelay = 60_000)
+    @Transactional
+    public void escalateStaleWarnings() {
+        Instant cutoff = Instant.now(clock).minus(ALERT_ESCALATION_DELAY);
+        List<Alert> staleWarnings = alertRepository
+                .findBySeverityAndStatusNotAndConditionActiveTrueAndCreatedAtBefore(
+                        SEVERITY_WARNING, STATUS_RESOLVED, cutoff);
+        for (Alert alert : staleWarnings) {
+            Map<String, Object> before = snapshot(alert);
+            alert.setSeverity(SEVERITY_CRITICAL);
+            Alert saved = alertRepository.save(alert);
+            if (requiresMaintenanceTicket(saved)) {
+                Long alertId = saved.getAlertId();
+                Machine machine = machineRepository.findById(saved.getMachineId())
+                        .orElseThrow(() -> ApiException.notFound("MACHINE_NOT_FOUND",
+                                "Machine not found for alert " + alertId));
+                MaintenanceTicket ticket = ensureCriticalMaintenanceTicket(saved, machine, Instant.now(clock));
+                saved.setMaintenanceTicketId(ticket.getTicketId());
+                saved = alertRepository.save(saved);
+            }
+            auditWriter.write(new AuditEntry(
+                    null,
+                    "system:alert-escalation",
+                    saved.getBrandId(),
+                    "ALERT_ESCALATED",
+                    "ALERT",
+                    saved.getAlertId(),
+                    saved.getMachineId(),
+                    "SCHEDULER",
+                    AuditEntry.SEVERITY_CRITICAL,
+                    before,
+                    snapshot(saved),
+                    "Warning alert remained unresolved for at least 15 minutes"
+            ));
+        }
+    }
+
+    private void clearInventoryMismatchCondition(String incidentKey) {
+        alertRepository.findByIncidentKeyAndStatusNot(incidentKey, STATUS_RESOLVED).ifPresent(alert -> {
+            alert.setConditionActive(false);
+            alertRepository.save(alert);
+        });
+    }
+
+    private static boolean isInventoryMismatch(
+            BigDecimal estimate,
+            int remainingMl,
+            BigDecimal capacity
+    ) {
+        if (estimate == null || estimate.signum() < 0) {
+            return false;
+        }
+        BigDecimal difference = estimate.subtract(BigDecimal.valueOf(remainingMl)).abs();
+        BigDecimal tenPercentCapacity = capacity.multiply(SENSOR_MISMATCH_CAPACITY_RATIO);
+        return difference.compareTo(SENSOR_MISMATCH_MINIMUM_ML) > 0
+                || difference.compareTo(tenPercentCapacity) > 0;
+    }
+
+    @Transactional
     public void clearLowStockCondition(Long slotId) {
         if (slotId == null) {
             return;
@@ -355,6 +543,21 @@ public class AlertService implements DeviceInboundHandler {
         }
         Alert saved = alertRepository.save(alert);
 
+        if (requiresMaintenanceTicket(saved)) {
+            Long savedAlertId = saved.getAlertId();
+            Machine machine = machineRepository.findById(saved.getMachineId())
+                    .orElseThrow(() -> ApiException.notFound("MACHINE_NOT_FOUND",
+                            "Machine not found for alert " + savedAlertId));
+            MaintenanceTicket ticket = ensureCriticalMaintenanceTicket(saved, machine, now);
+            saved.setMaintenanceTicketId(ticket.getTicketId());
+            saved = alertRepository.save(saved);
+            ticket.setAssignedTo(assigneeUserId);
+            if ("OPEN".equals(ticket.getStatus())) {
+                ticket.setStatus("ASSIGNED");
+            }
+            ticketRepository.save(ticket);
+        }
+
         Notification notification = new Notification();
         notification.setBrandId(saved.getBrandId());
         notification.setUserId(assigneeUserId);
@@ -389,6 +592,15 @@ public class AlertService implements DeviceInboundHandler {
 
         if (STATUS_RESOLVED.equals(alert.getStatus())) {
             throw ApiException.conflict("ALERT_ALREADY_RESOLVED", "Alert is already resolved");
+        }
+        if (requiresMaintenanceTicket(alert)) {
+            MaintenanceTicket ticket = alert.getMaintenanceTicketId() == null
+                    ? null
+                    : ticketRepository.findById(alert.getMaintenanceTicketId()).orElse(null);
+            if (ticket == null || !"CLOSED".equals(ticket.getStatus())) {
+                throw ApiException.conflict("MAINTENANCE_TICKET_REQUIRED",
+                        "A critical alert can only be resolved after its maintenance ticket is closed");
+            }
         }
 
         Map<String, Object> before = snapshot(alert);
@@ -443,6 +655,16 @@ public class AlertService implements DeviceInboundHandler {
         alert.setReopenCount((alert.getReopenCount() == null ? 0 : alert.getReopenCount()) + 1);
         Alert saved = alertRepository.save(alert);
 
+        if (requiresMaintenanceTicket(saved)) {
+            Long savedAlertId = saved.getAlertId();
+            Machine machine = machineRepository.findById(saved.getMachineId())
+                    .orElseThrow(() -> ApiException.notFound("MACHINE_NOT_FOUND",
+                            "Machine not found for alert " + savedAlertId));
+            MaintenanceTicket ticket = ensureCriticalMaintenanceTicket(saved, machine, now);
+            saved.setMaintenanceTicketId(ticket.getTicketId());
+            saved = alertRepository.save(saved);
+        }
+
         auditWriter.write(new AuditEntry(
                 user.userId(),
                 user.email(),
@@ -458,6 +680,84 @@ public class AlertService implements DeviceInboundHandler {
                 reason
         ));
         return AlertResponse.from(saved);
+    }
+
+    private MaintenanceTicket ensureCriticalMaintenanceTicket(Alert alert, Machine machine, Instant now) {
+        if (alert.getMaintenanceTicketId() != null) {
+            Optional<MaintenanceTicket> linkedTicket = ticketRepository.findById(alert.getMaintenanceTicketId());
+            if (linkedTicket.isPresent() && !"CLOSED".equals(linkedTicket.get().getStatus())) {
+                putMachineInMaintenance(machine);
+                return linkedTicket.get();
+            }
+        }
+
+        Optional<MaintenanceTicket> reusableTicket = ticketRepository
+                .findByMachineIdAndStatusNot(machine.getMachineId(), "CLOSED").stream()
+                .filter(ticket -> "CRITICAL".equals(ticket.getSeverity())
+                        || "CRITICAL".equals(ticket.getPriority()))
+                .findFirst();
+        if (reusableTicket.isPresent()) {
+            MaintenanceTicket ticket = reusableTicket.get();
+            ticket.setPriority("CRITICAL");
+            ticket.setSeverity("CRITICAL");
+            ticket.setRepairResult(null);
+            ticket.setRepairedAt(null);
+            ticket.setRepairedBy(null);
+            ticket.setStartedAt(null);
+            ticket.setTestCommandId(null);
+            ticket.setCompletedAt(null);
+            ticket.setStatus(ticket.getAssignedTo() != null ? "ASSIGNED" : "OPEN");
+            ticket.setAlertId(alert.getAlertId());
+            MaintenanceTicket saved = ticketRepository.save(ticket);
+            putMachineInMaintenance(machine);
+            return saved;
+        }
+
+        MaintenanceTicket ticket = new MaintenanceTicket();
+        ticket.setBrandId(alert.getBrandId());
+        ticket.setMachineId(machine.getMachineId());
+        ticket.setAlertId(alert.getAlertId());
+        ticket.setCategory(TYPE_LEAK.equals(alert.getAlertType()) ? "LEAK" : "DISPENSING");
+        ticket.setPriority("CRITICAL");
+        ticket.setSeverity("CRITICAL");
+        ticket.setStatus("OPEN");
+        ticket.setTitle(alert.getAlertType().replace('_', ' ') + " on machine " + machine.getSerialNumber());
+        ticket.setDescription(alert.getMessage());
+        ticket.setCreatedAt(now);
+        ticket.setPreviousOperatingStatus(
+                machine.getOperatingStatus() != null && !"MAINTENANCE".equals(machine.getOperatingStatus())
+                        ? machine.getOperatingStatus()
+                        : "ACTIVE"
+        );
+        MaintenanceTicket saved = ticketRepository.save(ticket);
+        putMachineInMaintenance(machine);
+        auditWriter.write(new AuditEntry(
+                null,
+                "system:alert",
+                saved.getBrandId(),
+                "MAINTENANCE_TICKET_CREATED_FROM_ALERT",
+                "MAINTENANCE_TICKET",
+                saved.getTicketId(),
+                saved.getMachineId(),
+                "MQTT",
+                AuditEntry.SEVERITY_CRITICAL,
+                null,
+                Map.of("alertId", alert.getAlertId(), "priority", saved.getPriority()),
+                saved.getTitle()
+        ));
+        return saved;
+    }
+
+    private void putMachineInMaintenance(Machine machine) {
+        if (!"MAINTENANCE".equals(machine.getOperatingStatus())) {
+            machine.setOperatingStatus("MAINTENANCE");
+            machineRepository.save(machine);
+        }
+    }
+
+    private static boolean requiresMaintenanceTicket(Alert alert) {
+        return SEVERITY_CRITICAL.equals(alert.getSeverity())
+                && (TYPE_LEAK.equals(alert.getAlertType()) || TYPE_DISPENSE_FAILED.equals(alert.getAlertType()));
     }
 
     @Transactional(readOnly = true)
@@ -529,7 +829,8 @@ public class AlertService implements DeviceInboundHandler {
             }
         }
         return switch (alertType) {
-            case TYPE_LEAK, TYPE_DISPENSE_FAILED, TYPE_OFFLINE -> SEVERITY_CRITICAL;
+            case TYPE_LEAK, TYPE_DISPENSE_FAILED -> SEVERITY_CRITICAL;
+            case TYPE_OFFLINE -> SEVERITY_WARNING;
             case TYPE_DOOR_OPEN, TYPE_LOW_STOCK -> SEVERITY_WARNING;
             default -> SEVERITY_INFO;
         };

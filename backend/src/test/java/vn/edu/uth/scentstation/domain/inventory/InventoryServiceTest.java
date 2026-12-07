@@ -17,6 +17,7 @@ import vn.edu.uth.scentstation.domain.catalog.repository.MachineSlotRepository;
 import vn.edu.uth.scentstation.domain.catalog.repository.ProductRepository;
 import vn.edu.uth.scentstation.domain.inventory.dto.BottleResponse;
 import vn.edu.uth.scentstation.domain.inventory.dto.RecordMovementRequest;
+import vn.edu.uth.scentstation.domain.inventory.dto.RefillRequest;
 import vn.edu.uth.scentstation.domain.inventory.entity.InventoryBottle;
 import vn.edu.uth.scentstation.domain.inventory.entity.InventoryMovement;
 import vn.edu.uth.scentstation.domain.inventory.repository.InventoryBatchRepository;
@@ -37,6 +38,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -206,6 +208,41 @@ class InventoryServiceTest {
         assertEquals(15, response.remainingQuantityMl());
         verify(movementRepository).save(any(InventoryMovement.class));
         verify(auditWriter).write(any(AuditEntry.class));
+    }
+
+    @Test
+    void removingBottleClearsItsLowStockAlert() {
+        setInventoryStaffUser(1L);
+        InventoryBottle bottle = buildBottle(206L, 1L, 10L, "BTL-006", 100, 5, "NEARLY_EMPTY");
+        MachineSlot slot = buildSlot(10L, 1L, 5L, 10);
+        when(machineSlotRepository.findById(10L)).thenReturn(Optional.of(slot));
+        when(bottleRepository.findBySlotId(10L)).thenReturn(Optional.of(bottle));
+        when(bottleRepository.save(any(InventoryBottle.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        inventoryService.removeBottle(10L, null);
+
+        assertNull(bottle.getSlotId());
+        assertEquals("AVAILABLE", bottle.getStatus());
+        verify(alertService).clearLowStockCondition(10L);
+        verify(alertService).clearInventoryMismatchCondition(10L);
+    }
+
+    @Test
+    void replacingWithLowStockBottleRaisesAlertForReplacement() {
+        setInventoryStaffUser(1L);
+        MachineSlot slot = buildSlot(10L, 1L, 5L, 10);
+        InventoryBottle previous = buildBottle(207L, 1L, 10L, "BTL-007", 100, 2, "NEARLY_EMPTY");
+        InventoryBottle replacement = buildBottle(208L, 1L, null, "BTL-008", 100, 5, "AVAILABLE");
+        when(machineSlotRepository.findById(10L)).thenReturn(Optional.of(slot));
+        when(bottleRepository.findById(208L)).thenReturn(Optional.of(replacement));
+        when(bottleRepository.findBySlotId(10L)).thenReturn(Optional.of(previous));
+        when(bottleRepository.save(any(InventoryBottle.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(bottleRepository.saveAndFlush(any(InventoryBottle.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        inventoryService.replaceBottle(10L, new RefillRequest(208L, null, "Replace low bottle"));
+
+        assertEquals(10L, replacement.getSlotId());
+        verify(alertService).raiseLowStockAlert(1L, 5L, 10L, 208L, 5, 10);
     }
 
     private static void setInventoryStaffUser(Long brandId) {

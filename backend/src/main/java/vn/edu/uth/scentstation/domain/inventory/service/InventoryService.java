@@ -381,6 +381,9 @@ public class InventoryService implements InventoryConsumption {
         }
         slot.setStatus(computeSlotStatus(remaining, threshold));
         machineSlotRepository.save(slot);
+        if (alertService != null) {
+            alertService.clearInventoryMismatchCondition(slotId);
+        }
 
         InventoryMovement movement = new InventoryMovement();
         movement.setBrandId(slot.getBrandId());
@@ -553,6 +556,10 @@ public class InventoryService implements InventoryConsumption {
         slot.setStatus(computeSlotStatus(newRemaining, threshold));
         machineSlotRepository.save(slot);
 
+        if (alertService != null) {
+            alertService.clearInventoryMismatchCondition(slotId);
+        }
+
         InventoryMovement installMove = new InventoryMovement();
         installMove.setBrandId(slot.getBrandId());
         installMove.setBottleId(saved.getBottleId());
@@ -572,6 +579,9 @@ public class InventoryService implements InventoryConsumption {
 
         if (newRemaining > threshold && alertService != null) {
             alertService.clearLowStockCondition(slotId);
+        } else if (newRemaining <= threshold && alertService != null) {
+            alertService.raiseLowStockAlert(slot.getBrandId(), slot.getMachineId(), slotId,
+                    saved.getBottleId(), newRemaining, threshold);
         }
 
         Map<String, Object> afterMap = new LinkedHashMap<>();
@@ -614,6 +624,9 @@ public class InventoryService implements InventoryConsumption {
 
         slot.setStatus("EMPTY");
         machineSlotRepository.save(slot);
+        if (alertService != null) {
+            alertService.clearInventoryMismatchCondition(slotId);
+        }
 
         String reason = request != null && request.reason() != null && !request.reason().isBlank()
                 ? request.reason().trim()
@@ -633,6 +646,10 @@ public class InventoryService implements InventoryConsumption {
         movement.setSlotId(slotId);
         movement.setPreviousBottleId(saved.getBottleId());
         movementRepository.save(movement);
+
+        if (alertService != null) {
+            alertService.clearLowStockCondition(slotId);
+        }
 
         auditWriter.write(new AuditEntry(
                 user.userId(),

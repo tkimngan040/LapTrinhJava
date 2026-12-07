@@ -1,7 +1,8 @@
 # Alerts and maintenance — FR7 / FR8
 
-Migration V5 extends the existing alert table and adds maintenance tickets. V1–V4
-are unchanged. Status/type/severity values are returned as stored enum names.
+V4 introduces the operational tables, V6 aligns them with the current entity
+mappings, and V9 permits `INVENTORY_MISMATCH` alert records. Status/type/severity
+values are returned as stored enum names.
 
 ## Incident generation and deduplication
 
@@ -9,6 +10,7 @@ are unchanged. Status/type/severity values are returned as stored enum names.
 | --- | --- | --- | --- |
 | OFFLINE | Heartbeat timeout transitions an observed machine to OFFLINE | WARNING | No |
 | LOW_STOCK | Inventory falls at/below the configured slot threshold | WARNING | No |
+| INVENTORY_MISMATCH | Two consecutive telemetry estimates differ from recorded bottle stock beyond tolerance | WARNING | No |
 | DOOR_OPEN | Telemetry `doorOpen=true` or event `DOOR_OPEN` | WARNING | No |
 | LEAK | Telemetry `leakDetected=true` or event `LEAK` | CRITICAL | Yes |
 | DISPENSE_FAILED | Rejected ACK, failed result, result timeout or inventory reconciliation failure | CRITICAL | Yes |
@@ -16,9 +18,17 @@ are unchanged. Status/type/severity values are returned as stored enum names.
 Device telemetry safety flags must be JSON booleans. `DOOR_CLOSED`,
 `LEAK_CLEARED`, or false telemetry flags clear their observed condition.
 Heartbeat recovery clears OFFLINE. LOW_STOCK resolves after refill/removal.
-Critical alert resolution waits for repair and a confirmed test even when the
-sensor has already cleared. This is condition tracking, not a complete telemetry
-history or estimate-versus-sensor leakage algorithm.
+Critical LEAK and DISPENSE_FAILED alerts require repair and a confirmed test
+before resolution, even when the sensor has already cleared. For a slot with an
+installed bottle, the latest two valid telemetry estimates are compared with
+the recorded remaining volume. Two consecutive readings that each differ from
+the system stock by more than 10 ml or more than 10% of the bottle's initial
+capacity create an `INVENTORY_MISMATCH` warning. A later two-reading window
+without a mismatch clears the condition; the alert remains available for
+operator resolution.
+
+An unresolved warning with an active condition escalates to CRITICAL after
+15 minutes from creation. Acknowledging or assigning it does not stop the timer.
 
 An incident key identifies LOW_STOCK by bottle, DOOR_OPEN/LEAK/OFFLINE by machine,
 and DISPENSE_FAILED by machine/slot. OPEN, ACKNOWLEDGED and ASSIGNED are all
@@ -46,10 +56,11 @@ PSA/BA/OM/TE. An assigned alert cannot be modified by a different non-supervisor
 
 Resolving a warning records an operator decision with a mandatory reason; it
 does not override machine connectivity or device safety. A later active
-observation can create a new occurrence. Critical alerts cannot bypass the
-linked maintenance workflow. Reopening a resolved critical alert creates/reuses
-an active critical ticket and blocks the machine again. An already-active
-incident returns 409 rather than creating another active alert.
+observation can create a new occurrence. Critical LEAK/DISPENSE_FAILED alerts
+cannot bypass the linked maintenance workflow. Reopening a resolved critical
+hardware alert creates/reuses an active critical ticket and blocks the machine
+again. An already-active incident returns 409 rather than creating another
+active alert.
 
 Existing response fields remain: `id`, `alertType`, `status`, `bottleId`,
 `machineId`, `slotId`, `remainingQuantityMl`, `thresholdMl`, `message`, `createdAt`,
@@ -114,5 +125,5 @@ payment/refund accounting or change UNCERTAIN orders.
 
 General errors use ApiError: 400 invalid input, 403 role/assignment denial, 404
 foreign/missing references and 409 invalid lifecycle/safety/test conditions.
-The UI, configurable checklists, attachments/component costs, external
-notifications and escalation remain outside this implementation.
+Configurable checklists, attachments/component costs and external notifications
+remain outside this implementation.

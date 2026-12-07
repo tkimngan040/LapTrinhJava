@@ -257,6 +257,7 @@ export default function AlertsPage() {
               <option value="LEAK">LEAK</option>
               <option value="DISPENSE_FAILED">DISPENSE_FAILED</option>
               <option value="OFFLINE">OFFLINE</option>
+              <option value="INVENTORY_MISMATCH">INVENTORY_MISMATCH</option>
             </select>
           </div>
         )}
